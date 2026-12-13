@@ -605,21 +605,18 @@ class BrutepywebAdapter(PythonScriptAdapter):
             raise ExecutionError("brutepyweb max requests must be from 1 to 10000")
         if not 0 <= delay <= 60:
             raise ExecutionError("brutepyweb delay must be from 0 to 60 seconds")
-        wrapper = Path(__file__).resolve().parents[1] / "scripts" / "brutepyweb_adapter.py"
-        artifact = run_path / "artifacts" / "brutepyweb.jsonl"
         identity = options.get("identity", "").strip()
         identity_arguments = ("--username", identity) if identity else ()
         return CommandSpec(
             executable,
             (
-                str(wrapper), "--tool", str(self.script_path(request)),
-                "--artifact", str(artifact), "--identity", identity, "--",
+                "-u", str(self.script_path(request)),
                 "-u", targets[0].normalized, "-p", str(password_file),
                 *identity_arguments,
                 "--threads", str(threads), "--delay", str(delay),
                 "--max-requests", str(max_requests),
             ),
-            "jsonl",
+            "text",
         )
 
     def route_proxy(self, request: RunRequest, command: CommandSpec) -> CommandSpec:

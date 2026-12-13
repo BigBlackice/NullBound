@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from dashboard_ui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
+from app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
 from nullbound_evidence import FindingState
-from operator_settings import OperatorSettingsStore
+from settings.app_settings import OperatorSettingsStore
 from nullbound_execution import ExecutionManager, RunStore
 from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
 
@@ -36,7 +36,7 @@ class LiveRunConsoleTests(TestCase):
         dashboard.run_output = SimpleNamespace(id=10)
         dashboard.run_output_content = SimpleNamespace(id=11)
 
-        with patch("dashboard_ui.ui.run_javascript") as run_javascript:
+        with patch("app_gui.ui.run_javascript") as run_javascript:
             dashboard.push_run_output("first")
             dashboard.push_run_output("second")
             run_javascript.assert_not_called()
@@ -49,8 +49,8 @@ class LiveRunConsoleTests(TestCase):
 
     def test_finding_password_copy_uses_the_unmasked_value(self) -> None:
         with (
-            patch("dashboard_ui.ui.clipboard.write") as clipboard_write,
-            patch("dashboard_ui.ui.notify"),
+            patch("app_gui.ui.clipboard.write") as clipboard_write,
+            patch("app_gui.ui.notify"),
         ):
             DashboardUI.copy_finding_password("swordfish")
 
@@ -153,7 +153,7 @@ class AssetWorkspaceLogicTests(TestCase):
             dashboard._show_artifact_preview = previews.append
 
             dashboard.open_evidence_artifact("runs/RUN-1/artifacts/result.txt")
-            with patch("dashboard_ui.ui.notify") as notify:
+            with patch("app_gui.ui.notify") as notify:
                 dashboard.open_evidence_artifact("../outside.txt")
 
         self.assertEqual(previews, [artifact.resolve()])
@@ -207,7 +207,7 @@ class AssetWorkspaceLogicTests(TestCase):
         dashboard._project_record_cache = {"findings": ((), ())}
         dashboard.render_inspector = lambda: None
 
-        with patch("dashboard_ui.ui.notify") as notify:
+        with patch("app_gui.ui.notify") as notify:
             dashboard.set_finding_state(
                 "F-0001", SimpleNamespace(value="false_positive")
             )

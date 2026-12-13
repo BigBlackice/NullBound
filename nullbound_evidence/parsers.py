@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from ipaddress import ip_address
 import json
 from pathlib import Path
@@ -373,10 +374,14 @@ class NucleiJsonlParser:
 class BrutepywebJsonlParser:
     key = "brutepyweb"
 
+    def _results(self, path: Path) -> Iterator[Mapping[str, object]]:
+        for _, data in _json_lines(path):
+            yield data
+
     def parse(self, path: Path, *, run_id: str | None = None) -> tuple[ParsedRecord, ...]:
         artifact = Path(path)
         records = []
-        for _, data in _json_lines(artifact):
+        for data in self._results(artifact):
             url = str(data.get("url") or "").strip()
             identity = str(data.get("identity") or "").strip()
             if not url:
@@ -400,7 +405,7 @@ class BrutepywebJsonlParser:
         self, path: Path, *, run_id: str | None = None
     ) -> tuple[ParsedFinding, ...]:
         findings = []
-        for _, data in _json_lines(Path(path)):
+        for data in self._results(Path(path)):
             url = str(data.get("url") or "").strip()
             identity = str(data.get("identity") or "").strip()
             if not url:
@@ -412,6 +417,11 @@ class BrutepywebJsonlParser:
             reference = ""
             if data.get("wordlist_name") and data.get("wordlist_line"):
                 reference = f"; candidate at {data['wordlist_name']}:{data['wordlist_line']}"
+            observation = json.dumps([
+                run_id or str(Path(path)), url, identity, validated,
+                data.get("password"), data.get("status"), data.get("length"),
+                data.get("signals") or [],
+            ])
             findings.append(ParsedFinding(
                 title=("Validated password response" if validated else "Possible valid password response"),
                 severity=FindingSeverity.HIGH,
@@ -433,12 +443,57 @@ class BrutepywebJsonlParser:
                 confidence="high" if validated else "low",
                 state=FindingState.VALIDATED if validated else FindingState.CANDIDATE,
                 run_id=run_id,
+                fingerprint=f"{self.key}:{sha256(observation.encode('utf-8')).hexdigest()}",
                 metadata=_json_metadata(data, (
                     "password", "status", "length", "password_length", "classification",
                     "signals", "wordlist_name", "wordlist_line",
                 )),
             ))
         return tuple(findings)
+
+
+class BrutepywebLogParser(BrutepywebJsonlParser):
+    """Index findings already present in a completed run log."""
+
+    _RESULT = re.compile(
+        r"^\[\+\] (?P<classification>Candidate|Validated): status=(?P<status>[0-9]{3}) "
+        r"length=(?P<length>[0-9]{1,20})(?: signals=(?P<signals>[^ ]+))? password=(?P<password>.+)$"
+    )
+
+    def __init__(self, target: str, identity: str, wordlist: str = "") -> None:
+        self.target = target
+        self.identity = identity
+        self.wordlist = Path(wordlist) if wordlist else None
+
+    def _results(self, path: Path) -> Iterator[Mapping[str, object]]:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                match = self._RESULT.fullmatch(line.rstrip("\r\n"))
+                if match is None:
+                    continue
+                password = match["password"]
+                result: dict[str, object] = {
+                    "url": self.target,
+                    "identity": self.identity,
+                    "password": password,
+                    "password_length": len(password),
+                    "status": int(match["status"]),
+                    "length": int(match["length"]),
+                    "classification": match["classification"].casefold(),
+                }
+                if match["signals"]:
+                    result["signals"] = match["signals"].split(",")
+                if self.wordlist is not None:
+                    result["wordlist_name"] = self.wordlist.name
+                    try:
+                        with self.wordlist.open(encoding="utf-8", errors="replace") as words:
+                            for number, word in enumerate(words, 1):
+                                if word.strip() == password:
+                                    result["wordlist_line"] = number
+                                    break
+                    except OSError:
+                        pass
+                yield result
 
 
 class SqlmapTextParser:

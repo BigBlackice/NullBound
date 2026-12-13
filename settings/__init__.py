@@ -1,0 +1,1 @@
+"""NullBound application settings."""

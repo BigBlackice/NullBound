@@ -11,11 +11,11 @@ from uuid import uuid4
 
 
 SETTINGS_SCHEMA_VERSION: Final = 1
-DEFAULT_WEB_WORDLIST_DIRECTORY: Final = "wordlists/web-content"
-DEFAULT_PASSWORD_WORDLIST_DIRECTORY: Final = "wordlists/passwords"
-DEFAULT_THEME: Final = "modern"
+DEFAULT_SETTINGS: Final = json.loads(
+    Path(__file__).with_name("settings.json").read_text(encoding="utf-8")
+)
 THEME_NAMES: Final = {
-    DEFAULT_THEME: "Modern",
+    "modern": "Modern",
     "silverhand": "Silverhand",
     "classic": "Classic Cyberpunk",
 }
@@ -40,14 +40,14 @@ def _project_directory(value: object, field: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class OperatorSettings:
-    proxy_enabled: bool = False
-    proxy_protocol: str = "http"
-    proxy_host: str = "127.0.0.1"
-    proxy_port: int = 8080
-    proxy_ca_certificate: str = ""
-    web_wordlist_directory: str = DEFAULT_WEB_WORDLIST_DIRECTORY
-    password_wordlist_directory: str = DEFAULT_PASSWORD_WORDLIST_DIRECTORY
-    theme: str = DEFAULT_THEME
+    proxy_enabled: bool
+    proxy_protocol: str
+    proxy_host: str
+    proxy_port: int
+    proxy_ca_certificate: str
+    web_wordlist_directory: str
+    password_wordlist_directory: str
+    theme: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.theme, str) or self.theme not in THEME_NAMES:
@@ -85,10 +85,14 @@ class OperatorSettings:
     def from_mapping(cls, data: object) -> "OperatorSettings":
         if not isinstance(data, dict) or data.get("schema_version") != SETTINGS_SCHEMA_VERSION:
             raise ValueError("unsupported operator settings")
-        values = {key: data[key] for key in asdict(cls()).keys() if key in data}
-        theme = values.get("theme")
+        values = {
+            key: data.get(key, default)
+            for key, default in DEFAULT_SETTINGS.items()
+            if key != "schema_version"
+        }
+        theme = values["theme"]
         if not isinstance(theme, str) or theme not in THEME_NAMES:
-            values["theme"] = DEFAULT_THEME
+            values["theme"] = DEFAULT_SETTINGS["theme"]
         return cls(**values)
 
     def to_mapping(self) -> dict[str, object]:
@@ -102,7 +106,7 @@ class OperatorSettingsStore:
 
     def load(self) -> OperatorSettings:
         if not self.path.is_file():
-            return OperatorSettings()
+            return OperatorSettings.from_mapping(DEFAULT_SETTINGS)
         try:
             return OperatorSettings.from_mapping(
                 json.loads(self.path.read_text(encoding="utf-8"))

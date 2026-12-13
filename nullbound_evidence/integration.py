@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from nullbound_scope import ScopeStore
 
 from .models import AssetKind, IngestionResult, ParsedRecord
-from .parsers import ParserRegistry, SqlmapTextParser
+from .parsers import BrutepywebLogParser, ParserRegistry, SqlmapTextParser
 from .pipeline import EvidencePipeline
 from .store import EvidenceStore
 
@@ -49,9 +49,18 @@ class ProjectRunIngestor:
             # raw artifact remains available and the scan itself is still valid.
             return None
         project_path, artifact = self._artifact_for(manifest, module_key)
+        records = parser.parse(artifact, run_id=manifest.id) if artifact is not None else ()
+        if module_key == "brutepyweb" and not records:
+            console = self._console_log(manifest.run_path.resolve())
+            if console is not None:
+                artifact = console
+                parser = BrutepywebLogParser(
+                    self._first_url(manifest), dict(manifest.options).get("identity", ""),
+                    dict(manifest.options).get("password_file", ""),
+                )
+                records = parser.parse(artifact, run_id=manifest.id)
         if artifact is None and module_key != "subfinder":
             return None
-        records = parser.parse(artifact, run_id=manifest.id) if artifact is not None else ()
         findings = (
             parser.parse_findings(artifact, run_id=manifest.id)
             if artifact is not None and hasattr(parser, "parse_findings") else ()
@@ -84,8 +93,7 @@ class ProjectRunIngestor:
         project_path = run_path.parent.parent.resolve()
         artifact_root = (run_path / "artifacts").resolve()
         if module_key == "sqlmap":
-            console = (run_path / "console.log").resolve()
-            return project_path, console if console.is_file() else None
+            return project_path, self._console_log(run_path)
         candidates: list[Path] = []
         for record in manifest.artifacts:
             candidate = (run_path / record.path).resolve()
@@ -96,6 +104,13 @@ class ProjectRunIngestor:
             if candidate.name.casefold() == self._ARTIFACT_NAMES.get(module_key, ""):
                 candidates.append(candidate)
         return project_path, candidates[0] if candidates else None
+
+    @staticmethod
+    def _console_log(run_path: Path) -> Path | None:
+        console = (run_path / "console.log").resolve()
+        if console.parent != run_path:
+            raise ValueError("run console path escapes the run directory")
+        return console if console.is_file() else None
 
     @staticmethod
     def _first_url(manifest: "RunManifest") -> str:

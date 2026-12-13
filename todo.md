@@ -165,9 +165,6 @@ The persistent shell should include:
 - [x] Stream stdout and stderr to the run console and persistent log files.
 - [x] Add a deliberate starting/loading state to the run console for the period
   between launch and the first process output.
-- [x] Prototype managed Amass v5 execution and OAM indexing, then place the
-  integration on indefinite hold. Preserve the disconnected implementation under
-  `recon_modules/amass_hold` without registering it in NullBound.
 - [x] Support queueing, concurrency limits, timeouts, and process-group cancellation.
 - [x] Preserve run state if the browser disconnects or refreshes.
 - [x] Record executable path, version, arguments, inputs, timestamps, duration,
@@ -232,13 +229,9 @@ The persistent shell should include:
   selection without rebuilding workspaces; batch live console browser updates;
   stream JSONL input; hash artifacts off the event loop; and commit each normalized
   ingestion batch atomically instead of opening transactions per record.
-- [x] Replace active Amass support with Subfinder JSONL discovery, retain provider
+- [x] Support Subfinder JSONL discovery, retain provider
   provenance, and index submitted root domains as seed assets even when no
   subdomains are returned.
-- Amass is on indefinite hold. Its engine adapter, OAM SQLite parser, and catalog
-  profiles are disconnected backups under `recon_modules/amass_hold`; they must
-  not be imported or installed by NullBound. The standalone Windows Mullvad DNS
-  helper remains under `scripts/` for manual testing of DNS discovery tools only.
 - [x] Preserve every raw value alongside its normalized comparison key.
 - [x] Treat URL canonicalization conservatively and record the normalization
   version and transformations.
@@ -511,8 +504,6 @@ stateful systems, and internal libraries for reusable behavior.
   support; also use it as the second stage of the planned Subfinder -> dnsx workflow.
 - [x] Add ProjectDiscovery `httpx` for reachability checks, HTTP metadata, and
   validation of output from `subfinder` and other discovery adapters.
-- [x] Place Amass on indefinite hold and keep its disconnected implementation in
-  `recon_modules/amass_hold` for possible future reassessment.
 - Add Katana for scoped crawling and normalize URLs, forms, parameters, and
   JavaScript references without silently expanding beyond scope.
 - [x] Add `ffuf` for bounded recursive content discovery with visible wordlist,
@@ -563,12 +554,6 @@ individual workflow stage.
 The application must not claim that all traffic is proxied. Environment proxy
 variables do not affect every scanner, DNS client, or raw-socket tool.
 
-The retired Amass prototype exposed a v5.1.1 bootstrap dependency on hard-coded
-public DNS resolvers that VPN DNS-leak protection can block. The standalone
-`scripts/amass-mullvad-dns.ps1` helper can temporarily enable that broader resolver
-pool for manual testing of Amass or other DNS discovery tools, then restore the
-known Mullvad defaults. NullBound never invokes it or changes operator VPN/DNS settings.
-
 ## Post-release extensibility
 
 Customization and third-party tool packs are intentionally outside the first
@@ -577,8 +562,8 @@ contract is stable through real use.
 
 - [x] Use a validated declarative catalog for common CLI profiles and dedicated
   Python adapters for behavior the catalog cannot express.
-- [x] Detect missing executables, capture versions, and provide optional Windows
-  and Linux setup scripts separate from normal application startup.
+- [x] Detect missing executables, capture versions, and provide an optional
+  Windows setup script. Linux and Kali users manage their own tool installations.
 - Stabilize and document a public adapter API only when external adapters are in
   scope.
 - Add importable tool packs with explicit version compatibility only after that API.

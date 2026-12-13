@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from nullbound_evidence import EvidenceStore, ProjectRunIngestor
+from nullbound_evidence.parsers import BrutepywebLogParser
 from nullbound_execution import (
     AdapterRegistry,
     CommandSpec,
@@ -125,7 +126,7 @@ class AdapterTests(unittest.TestCase):
         artifact_flags = {
             "01": "-o", "02": "-o", "03": "-oX",
             "04": "-o", "05": "--o", "06": "-o", "07": "-o",
-            "08": "-jle", "09": "--output-dir", "10": "--artifact",
+            "08": "-jle", "09": "--output-dir", "10": "--max-requests",
         }
         registry = AdapterRegistry()
 
@@ -429,16 +430,9 @@ class AdapterTests(unittest.TestCase):
         ])
         self.assertEqual(version, "v1.12.0")
 
-    def test_amass_is_not_registered_as_an_active_adapter(self) -> None:
-        with self.assertRaisesRegex(ExecutionError, "unknown module adapter"):
-            AdapterRegistry().get("amass")
-
-    def test_setup_scripts_bootstrap_external_tools_and_use_bundled_brutepyweb(self) -> None:
+    def test_windows_setup_bootstraps_external_tools_and_uses_bundled_brutepyweb(self) -> None:
         setup_script = (
             Path(__file__).parents[1] / "scripts" / "setup-tools.ps1"
-        ).read_text(encoding="utf-8")
-        linux_setup = (
-            Path(__file__).parents[1] / "scripts" / "setup-tools.sh"
         ).read_text(encoding="utf-8")
 
         self.assertIn("projectdiscovery/subfinder", setup_script)
@@ -447,12 +441,6 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("recon_modules\\brutepyweb\\webbruterv1.py", setup_script)
         self.assertNotIn("BigBlackice/brutepyweb", setup_script)
         self.assertIn("sqlmapproject/sqlmap", setup_script)
-        self.assertIn("github.com/ffuf/ffuf/v2@latest", linux_setup)
-        self.assertIn("projectdiscovery/nuclei", linux_setup)
-        self.assertIn("recon_modules/brutepyweb/webbruterv1.py", linux_setup)
-        self.assertNotIn("BigBlackice/brutepyweb", linux_setup)
-        self.assertIn('export PATH="$PATH:$BIN_DIR:$NMAP_PREFIX/bin"', linux_setup)
-        self.assertNotIn("owasp-amass/amass", setup_script)
 
     def test_brutepyweb_baseline_is_tracked_in_the_module_tree(self) -> None:
         module = load_default_catalog().get("10")
@@ -462,11 +450,11 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(script.is_file())
 
 
-    def test_brutepyweb_wrapper_preserves_matches_in_output_and_artifact(self) -> None:
+    def test_brutepyweb_direct_launch_preserves_output_and_evidence(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)
             tool = root / "fake_brute.py"
-            artifact = root / "result.jsonl"
+            artifact = root / "console.log"
             wordlist = root / "passwords.txt"
             wordlist.write_text("first\nswordfish\n", encoding="utf-8")
             tool.write_text(
@@ -474,25 +462,36 @@ class AdapterTests(unittest.TestCase):
                 "print('[+] Validated: status=302 length=12 signals=final-url,redirects password=swordfish')\n",
                 encoding="utf-8",
             )
+            payload = load_default_catalog().get("10").to_mapping()
+            payload["path"] = str(tool)
+            module = ModuleDefinition.from_mapping(payload)
+            request = RunRequest(
+                module, module.default_profile,
+                ExecutionContext(selection=TargetSelection.direct((
+                    Target.parse("https://example.com/login"),
+                ))),
+                options=(("password_file", str(wordlist)), ("identity", "alice")),
+            )
+            command = AdapterRegistry().get("brutepyweb").build_command(request, root, sys.executable)
+            self.assertEqual(command.arguments[:2], ("-u", str(tool)))
             completed = subprocess.run(
-                (
-                    sys.executable, "scripts/brutepyweb_adapter.py",
-                    "--tool", str(tool), "--artifact", str(artifact), "--identity", "alice",
-                    "--", "-u", "https://example.com/login", "-p", str(wordlist),
-                ),
+                command.argv,
                 cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
                 check=True,
             )
-            stored = artifact.read_text(encoding="utf-8")
+            artifact.write_text(completed.stdout, encoding="utf-8")
+            parser = BrutepywebLogParser("https://example.com/login", "alice", str(wordlist))
+            records = parser.parse(artifact)
+            findings = parser.parse_findings(artifact)
 
         self.assertIn("password=swordfish", completed.stdout)
-        self.assertIn('"password": "swordfish"', stored)
-        self.assertIn('"identity": "alice"', stored)
-        self.assertIn('"wordlist_name": "passwords.txt"', stored)
-        self.assertIn('"wordlist_line": 2', stored)
-        self.assertIn('"classification": "validated"', stored)
-        self.assertIn('"classification": "candidate"', stored)
-        self.assertIn('"signals": ["final-url", "redirects"]', stored)
+        self.assertEqual(records[1].value, "alice")
+        self.assertEqual(findings[1].metadata["password"], "swordfish")
+        self.assertEqual(findings[1].metadata["wordlist_name"], "passwords.txt")
+        self.assertEqual(findings[1].metadata["wordlist_line"], 2)
+        self.assertEqual(findings[1].metadata["classification"], "validated")
+        self.assertEqual(findings[0].metadata["classification"], "candidate")
+        self.assertEqual(findings[1].metadata["signals"], ["final-url", "redirects"])
 
     def test_brutepyweb_identity_is_submitted_as_the_username(self) -> None:
         with TemporaryDirectory() as directory:
@@ -521,6 +520,59 @@ class AdapterTests(unittest.TestCase):
 
 
 class ExecutionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_direct_brutepyweb_streams_before_exit_and_indexes_findings(self) -> None:
+        root = Path(self.temporary_directory.name)
+        tool = root / "fake_brutepyweb.py"
+        release = root / "release"
+        words = root / "passwords.txt"
+        words.write_text("synthetic-value\n", encoding="utf-8")
+        tool.write_text(
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            "if '-h' in sys.argv:\n"
+            "    print('--password-file'); sys.exit(0)\n"
+            "print('[+] Candidate: status=200 length=20 password=synthetic-value')\n"
+            f"while not Path({str(release)!r}).exists():\n"
+            "    time.sleep(0.01)\n",
+            encoding="utf-8",
+        )
+        payload = load_default_catalog().get("10").to_mapping()
+        payload["path"] = str(tool)
+        module = ModuleDefinition.from_mapping(payload)
+        request = RunRequest(
+            module, module.default_profile,
+            ExecutionContext(
+                selection=TargetSelection.direct((Target.parse("https://example.invalid/login"),)),
+                project_id="P-TEST", project_name="Synthetic",
+            ),
+            options=(("password_file", str(words)), ("identity", "synthetic-user")),
+        )
+        manager = ExecutionManager(store=self.store, post_run_processor=ProjectRunIngestor())
+        events = []
+        manager.subscribe_all(events.append)
+        project = root / "project"
+        project.mkdir()
+        run = await manager.start(request, project)
+        try:
+            for _ in range(300):
+                if any(event.text and "password=synthetic-value" in event.text for event in events):
+                    break
+                await asyncio.sleep(.01)
+            self.assertEqual(manager.get(run.id).state, RunState.RUNNING)
+            self.assertTrue(any(event.text and "password=synthetic-value" in event.text for event in events))
+            release.touch()
+            finished = await manager.wait(run.id)
+            self.assertEqual(finished.state, RunState.COMPLETED)
+            self.assertEqual(finished.evidence_state, "indexed")
+            finding = EvidenceStore(project).list_findings()[0]
+            self.assertEqual(finding.metadata["password"], "synthetic-value")
+            self.assertEqual(finding.metadata["wordlist_line"], 1)
+            self.assertIn("password=synthetic-value", (finished.run_path / "console.log").read_text())
+        finally:
+            release.touch()
+            await manager.cancel(run.id)
+            await manager.wait(run.id)
+
     async def asyncSetUp(self) -> None:
         self.temporary_directory = TemporaryDirectory()
         self.addAsyncCleanup(self._cleanup)

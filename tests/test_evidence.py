@@ -25,7 +25,6 @@ from nullbound_evidence import (
     NucleiJsonlParser,
     BrutepywebJsonlParser,
     SqlmapTextParser,
-    ParserRegistry,
     ParsedFinding,
     ParsedRecord,
     ProjectRunIngestor,
@@ -486,10 +485,6 @@ class EvidenceFrameworkTests(unittest.TestCase):
         self.assertEqual(records[0].related[0].value, "example.com")
         self.assertEqual(records[0].related[0].relation, "discovered_from")
 
-    def test_amass_parser_is_not_registered_in_the_active_pipeline(self) -> None:
-        with self.assertRaisesRegex(KeyError, "unknown evidence parser"):
-            ParserRegistry.native().get("amass")
-
     def test_project_run_ingestor_uses_native_parser_and_project_relative_provenance(self) -> None:
         run_path = self.project_path / "runs" / "RUN-INGEST"
         artifact = run_path / "artifacts" / "dnsx.jsonl"
@@ -596,6 +591,52 @@ class EvidenceFrameworkTests(unittest.TestCase):
         }
         self.assertTrue(run_ids.issubset(indexed_run_ids))
 
+    def test_brutepyweb_console_can_be_ingested_with_empty_jsonl(self) -> None:
+        run_path = self.project_path / "runs" / "RUN-BRUTE-LOG"
+        run_path.mkdir(parents=True)
+        console = run_path / "console.log"
+        output = (
+            "Progress message\n"
+            "[+] Candidate: status=200 length=21 password=example candidate\n"
+            "[+] Candidate: status=200 length=22 password=another candidate\n"
+            "[+] Validated: status=302 length=12 signals=redirects password=example validated\n"
+        )
+        console.write_text(output, encoding="utf-8")
+        artifact = run_path / "artifacts" / "brutepyweb.jsonl"
+        artifact.parent.mkdir()
+        artifact.touch()
+        manifest = SimpleNamespace(
+            id="RUN-BRUTE-LOG", project_id="P-0001", module_bin="brutepyweb",
+            run_path=run_path, target_source="direct",
+            artifacts=(ArtifactRecord("artifacts/brutepyweb.jsonl", 0, "digest"),),
+            options=(("identity", "operator"),),
+            targets=({"kind": "url", "normalized": "https://web.example.com/login"},),
+        )
+
+        summary = ProjectRunIngestor()(manifest)
+        store = EvidenceStore(self.project_path)
+        findings = {finding.metadata["password"]: finding for finding in store.list_findings()}
+
+        self.assertEqual(summary["findings_created"], 3)
+        self.assertEqual(findings["example candidate"].state.value, "candidate")
+        self.assertEqual(findings["another candidate"].state.value, "candidate")
+        self.assertEqual(findings["example validated"].metadata["signals"], ["redirects"])
+        self.assertTrue(any(asset.original_value == "operator" for asset in store.list_assets()))
+        self.assertEqual(console.read_text(encoding="utf-8"), output)
+        self.assertEqual(ProjectRunIngestor()(manifest)["findings_created"], 0)
+
+        second_run = run_path.with_name("RUN-BRUTE-LOG-2")
+        second_run.mkdir()
+        (second_run / "console.log").write_text(output, encoding="utf-8")
+        manifest.id = second_run.name
+        manifest.run_path = second_run
+        manifest.artifacts = ()
+        self.assertEqual(ProjectRunIngestor()(manifest)["findings_created"], 3)
+        self.assertEqual(
+            {finding.run_id for finding in store.list_findings()},
+            {run_path.name, second_run.name},
+        )
+
     def test_sqlmap_console_output_is_ingested_as_a_candidate_finding(self) -> None:
         run_path = self.project_path / "runs" / "RUN-SQLMAP"
         run_path.mkdir(parents=True)
@@ -651,7 +692,7 @@ class EvidenceFrameworkTests(unittest.TestCase):
             AssetKind.DOMAIN, "portal.example.com", "fixture",
         ),), scope=self.scope, source="fixture")
 
-        from dashboard_ui import DashboardUI
+        from app_gui import DashboardUI
         dashboard = DashboardUI(
             project_store=project_store,
             execution_manager=ExecutionManager(

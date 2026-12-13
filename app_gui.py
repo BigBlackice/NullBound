@@ -11,7 +11,7 @@ import shlex
 
 from nicegui import events, ui
 from app_config import AppConfig
-from operator_settings import OperatorSettingsStore, THEME_NAMES
+from settings.app_settings import OperatorSettingsStore, THEME_NAMES
 from nullbound_evidence import EvidenceStore, FindingState
 from nullbound_modules import (
     WEB_DISCOVERY_PROFILES,
@@ -4126,12 +4126,10 @@ class DashboardUI:
             self.web_wordlist_directory_field = self.render_setting_field(
                 "WEB CONTENT DIRECTORY",
                 settings.web_wordlist_directory,
-                placeholder="wordlists/web-content",
             )
             self.password_wordlist_directory_field = self.render_setting_field(
                 "PASSWORD DIRECTORY",
                 settings.password_wordlist_directory,
-                placeholder="wordlists/passwords",
             )
             ui.label(
                 "PROJECT-RELATIVE FALLBACKS / KALI SECLISTS REMAINS THE FIRST SOURCE WHEN INSTALLED"
