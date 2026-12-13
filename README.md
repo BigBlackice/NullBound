@@ -4,8 +4,8 @@ NullBound is a local workspace for running web security tools and organizing the
 
 ## Quick start
 
-Requires Python 3.11 or newer. On Kali, activate a Python virtual environment
-before installing requirements or launching NullBound.
+Requires Python 3.11 or newer. Use the same setup commands on all platforms.
+On Kali, activate a Python virtual environment first.
 
 ```bash
 git clone https://github.com/BigBlackice/NullBound.git
@@ -13,6 +13,11 @@ cd NullBound
 python3 -m pip install -r requirements.txt
 python3 ./nullbound.py
 ```
+
+Use `python` in place of `python3` if that is your Python 3 command.
+Install requirements in the same environment you use to launch NullBound.
+The launcher uses that environment directly and exits with an error if
+dependencies are missing.
 
 Open the URL printed in your terminal.
 
