@@ -11,18 +11,43 @@ from unittest.mock import patch
 from nicegui import app, ui
 
 from app_config import AppConfig, DEFAULT_HOST, DEFAULT_PORT
-from nullbound import run
+from nullbound import launch, run
 
 
 class AppConfigTests(unittest.TestCase):
     def test_missing_dependencies_exit_with_an_import_error(self) -> None:
         launcher = Path(__file__).resolve().parents[1] / "nullbound.py"
         result = subprocess.run(
-            [sys.executable, "-E", "-S", str(launcher)],
+            [sys.executable, "-E", "-S", "-c",
+             f"import runpy; runpy.run_path({str(launcher)!r})['run']([])"],
             capture_output=True, text=True, timeout=10,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ModuleNotFoundError", result.stderr)
+
+    def test_launcher_forwards_arguments_to_project_environment(self) -> None:
+        with (
+            patch("nullbound.Path.is_file", return_value=True),
+            patch("sys.prefix", str(Path(__file__).parent)),
+            patch("sys.executable", str(Path(__file__).parent / "python")),
+            patch("sys.argv", ["nullbound.py", "--native", "--port", "9090"]),
+            patch("nullbound.os.execv", side_effect=SystemExit) as execute,
+            patch("nullbound.subprocess.call", return_value=7) as call,
+        ):
+            with self.assertRaises(SystemExit):
+                launch()
+
+        command = call.call_args.args[0] if sys.platform == "win32" else execute.call_args.args[1]
+        self.assertIn(".venv", command[0])
+        self.assertEqual(command[2:], ["--native", "--port", "9090"])
+
+    def test_launcher_uses_current_python_when_no_project_environment_exists(self) -> None:
+        with (
+            patch("nullbound.Path.is_file", return_value=False),
+            patch("nullbound.run") as start,
+        ):
+            launch()
+        start.assert_called_once_with()
 
     def test_defaults_are_loopback_only(self) -> None:
         config = AppConfig.from_args([])

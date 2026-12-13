@@ -2,9 +2,25 @@
 
 from functools import partial
 from importlib import import_module
+import os
+from pathlib import Path
+import subprocess
 import sys
 
 from app_config import AppConfig
+
+
+def launch() -> None:
+    environment = Path(__file__).resolve().parent / ".venv"
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if python.is_file() and Path(sys.prefix).resolve() != environment.resolve():
+        if Path(sys.executable).absolute() == python:
+            raise RuntimeError(f"The project virtual environment is invalid: {environment}")
+        command = [str(python), str(Path(__file__).resolve()), *sys.argv[1:]]
+        if os.name == "nt":
+            raise SystemExit(subprocess.call(command))
+        os.execv(command[0], command)
+    run()
 
 
 def run(argv: list[str] | None = None) -> None:
@@ -68,4 +84,4 @@ def run(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    run()
+    launch()
