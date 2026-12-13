@@ -223,7 +223,7 @@ class AssetWorkspaceLogicTests(TestCase):
             project_path = Path(temporary_directory) / "P-0001"
             wordlists_path = project_path / "wordlists" / "web-content"
             wordlists_path.mkdir(parents=True)
-            local_list = wordlists_path / "common.lst"
+            local_list = (wordlists_path / "common.lst").resolve()
             local_list.write_text("admin\n", encoding="utf-8")
             project = SimpleNamespace(
                 id="P-0001", path=project_path, wordlists_path=project_path / "wordlists"
@@ -256,7 +256,7 @@ class AssetWorkspaceLogicTests(TestCase):
             settings.update(password_wordlist_directory="lists/passwords")
             password_root = project_path / "lists" / "passwords"
             password_root.mkdir(parents=True)
-            password_list = password_root / "top.txt"
+            password_list = (password_root / "top.txt").resolve()
             password_list.write_text("secret\n", encoding="utf-8")
             project = SimpleNamespace(id="P-0001", path=project_path)
             dashboard = DashboardUI.__new__(DashboardUI)

@@ -473,7 +473,7 @@ class AdapterTests(unittest.TestCase):
                 options=(("password_file", str(wordlist)), ("identity", "alice")),
             )
             command = AdapterRegistry().get("brutepyweb").build_command(request, root, sys.executable)
-            self.assertEqual(command.arguments[:2], ("-u", str(tool)))
+            self.assertEqual(command.arguments[:2], ("-u", str(tool.resolve())))
             completed = subprocess.run(
                 command.argv,
                 cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,

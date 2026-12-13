@@ -214,7 +214,7 @@ class WebEnumerationModuleTests(unittest.IsolatedAsyncioTestCase):
             ("https://mail.google.com/admin",),
         )
         self.assertEqual(dict(manager.started[1].options), {
-            "wordlist": str(wordlist), "recursion_depth": "3",
+            "wordlist": str(wordlist.resolve()), "recursion_depth": "3",
         })
 
     async def test_archive_chain_enables_subdomains_only_for_wildcard_scope(self) -> None:
