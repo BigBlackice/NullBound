@@ -7,14 +7,94 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest import TestCase
-from unittest.mock import patch
+from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import Mock, patch
 
 from app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
 from nullbound_evidence import FindingState
 from settings.app_settings import OperatorSettingsStore
 from nullbound_execution import ExecutionManager, RunStore
+from nullbound_projects import ProjectStore, ProjectWorkspace
 from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
+
+
+class RuntimeSettingsTests(IsolatedAsyncioTestCase):
+    async def test_runtime_changes_persist_and_apply_without_restart(self) -> None:
+        with TemporaryDirectory() as root:
+            dashboard = DashboardUI.__new__(DashboardUI)
+            dashboard.settings_store = OperatorSettingsStore(Path(root) / "settings.json")
+            dashboard.execution_manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
+            dashboard.refresh_navigation_badges = Mock()
+            with patch("app_gui.ui.run_javascript") as javascript:
+                for name, value in (
+                    ("max_concurrent_runs", "5"), ("preserve_incomplete_artifacts", False),
+                    ("restore_project_tabs", False), ("crt_overlay", False),
+                    ("navigation_badges", False),
+                ):
+                    await dashboard.change_runtime_setting(name, SimpleNamespace(value=value))
+                scripts = [call.args[0] for call in javascript.call_args_list]
+            loaded = OperatorSettingsStore(dashboard.settings_store.path).settings
+            self.assertEqual(dashboard.execution_manager.max_concurrent, 5)
+            self.assertFalse(dashboard.execution_manager.preserve_incomplete_artifacts)
+            self.assertFalse(loaded.restore_project_tabs)
+            self.assertFalse(loaded.crt_overlay)
+            self.assertFalse(loaded.navigation_badges)
+            self.assertTrue(any('dataset.crtOverlay = "false"' in script for script in scripts))
+            self.assertTrue(any('dataset.navigationBadges = "false"' in script for script in scripts))
+
+    async def test_invalid_or_unsaved_preferences_leave_runtime_unchanged(self) -> None:
+        with TemporaryDirectory() as root:
+            dashboard = DashboardUI.__new__(DashboardUI)
+            dashboard.settings_store = OperatorSettingsStore(Path(root) / "settings.json")
+            dashboard.execution_manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
+            sender = Mock()
+            with patch("app_gui.ui.notify"):
+                await dashboard.change_runtime_setting("max_concurrent_runs", SimpleNamespace(value="0", sender=sender))
+                sender.set_value.assert_called_with("3")
+                with patch.object(dashboard.settings_store, "update", side_effect=OSError("read-only")):
+                    await dashboard.change_runtime_setting("max_concurrent_runs", SimpleNamespace(value="5", sender=sender))
+            self.assertEqual(dashboard.execution_manager.max_concurrent, 3)
+            self.assertEqual(dashboard.settings_store.settings.max_concurrent_runs, 3)
+
+    async def test_disabled_startup_restoration_does_not_close_tabs_on_page_reload(self) -> None:
+        with TemporaryDirectory() as root:
+            settings = OperatorSettingsStore(Path(root) / "settings.json")
+            settings.update(restore_project_tabs=False)
+            workspace = ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False)
+            project = workspace.create("Current session")
+            manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
+            for _ in range(2):
+                dashboard = DashboardUI(
+                    project_workspace=workspace, execution_manager=manager, settings_store=settings,
+                )
+                self.assertEqual(dashboard.projects, [project])
+            restarted = ProjectWorkspace(workspace.store, restore_tabs=False)
+            self.assertEqual(restarted.open_projects, [])
+
+    async def test_settings_forms_build_with_wired_controls_and_no_density_selector(self) -> None:
+        from nicegui import ui
+
+        with TemporaryDirectory() as root:
+            settings = OperatorSettingsStore(Path(root) / "settings.json")
+            workspace = ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False)
+            dashboard = DashboardUI(
+                settings_store=settings, project_workspace=workspace,
+                execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
+            )
+            with ui.column() as host:
+                dashboard.render_general_settings()
+                dashboard.render_appearance_settings()
+            elements = list(host.descendants())
+            checks = {element.text: element for element in elements if isinstance(element, ui.checkbox)}
+            self.assertEqual(set(checks), {
+                "Preserve incomplete run artifacts", "Restore open project tabs on startup",
+                "CRT scanline overlay", "Show navigation badges",
+            })
+            for checkbox in checks.values():
+                self.assertTrue(checkbox._change_handlers)
+            selectors = [element for element in elements if isinstance(element, ui.select)]
+            self.assertEqual(len(selectors), 1)  # Only the existing theme picker.
+            host.delete()
 
 
 class _SafeClient:
@@ -109,6 +189,30 @@ class LiveRunConsoleTests(TestCase):
 
 
 class AssetWorkspaceLogicTests(TestCase):
+    def test_navigation_badges_use_cached_counts_and_can_be_disabled(self) -> None:
+        with TemporaryDirectory() as root:
+            dashboard = DashboardUI.__new__(DashboardUI)
+            dashboard.settings_store = OperatorSettingsStore(Path(root) / "settings.json")
+            dashboard.project_workspace = SimpleNamespace(open_projects=[], active_project_id=None)
+            dashboard.execution_manager = SimpleNamespace(
+                store=RunStore(Path(root) / "runs"),
+                list_runs=Mock(return_value=(SimpleNamespace(project_id=None),)),
+            )
+            store = Mock()
+            store.change_token.return_value = "unchanged"
+            store.navigation_counts.return_value = {"assets": 12, "findings": 2, "evidence": 20, "scope": 1}
+            dashboard.active_evidence_store = lambda: store
+            dashboard.nav_badges = {name: Mock() for name in ("assets", "findings", "evidence", "scope", "runs")}
+            dashboard.refresh_navigation_badges()
+            dashboard.refresh_navigation_badges()
+            store.navigation_counts.assert_called_once()
+            dashboard.execution_manager.list_runs.assert_called_once()
+            dashboard.nav_badges["assets"].set_text.assert_called_with("12")
+            dashboard.nav_badges["runs"].set_text.assert_called_with("01")
+            dashboard.settings_store.update(navigation_badges=False)
+            dashboard.refresh_navigation_badges()
+            self.assertEqual(store.navigation_counts.call_count, 1)
+
     def test_scope_decision_filter_limits_rows_and_refreshes_in_place(self) -> None:
         dashboard = DashboardUI.__new__(DashboardUI)
         dashboard.scope_records = lambda: (

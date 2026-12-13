@@ -36,17 +36,28 @@ def run(argv: list[str] | None = None) -> None:
     from nicegui import app, ui
 
     from app_gui import build_ui
+    from app_tool_setup import check_startup_tools
     from nullbound_evidence import ProjectRunIngestor
     from nullbound_execution import ExecutionManager
+    from nullbound_projects import ProjectStore, ProjectWorkspace
     from recon_modules import FAVICON_SVG
     from settings.app_settings import OperatorSettingsStore
 
     if config.remote_access_warning:
         print(f"WARNING: {config.remote_access_warning}", file=sys.stderr)
 
-    execution_manager = ExecutionManager(post_run_processor=ProjectRunIngestor())
+    check_startup_tools()
+
     settings_store = OperatorSettingsStore()
+    execution_manager = ExecutionManager(
+        post_run_processor=ProjectRunIngestor(),
+        max_concurrent=settings_store.settings.max_concurrent_runs,
+        preserve_incomplete_artifacts=settings_store.settings.preserve_incomplete_artifacts,
+    )
     execution_manager.recover_incomplete()
+    project_workspace = ProjectWorkspace(
+        ProjectStore(), restore_tabs=settings_store.settings.restore_project_tabs,
+    )
     print("Jacking in...", flush=True)
 
     if config.native:
@@ -69,6 +80,7 @@ def run(argv: list[str] | None = None) -> None:
             app_config=config,
             execution_manager=execution_manager,
             settings_store=settings_store,
+            project_workspace=project_workspace,
         ),
         title="NULL//BOUND",
         favicon=FAVICON_SVG,

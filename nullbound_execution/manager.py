@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 import signal
@@ -14,6 +15,7 @@ from typing import Callable, Mapping
 
 from .adapters import AdapterRegistry, ToolAdapter
 from .models import (
+    ArtifactRecord,
     CommandSpec,
     CompanionProcessSpec,
     ExecutionError,
@@ -42,10 +44,14 @@ class ExecutionManager:
         max_concurrent: int = 3,
         post_run_processor: PostRunProcessor | None = None,
         progress_interval_seconds: float = 15.0,
+        preserve_incomplete_artifacts: bool = True,
     ) -> None:
         self.store = store or RunStore()
         self.adapters = adapters or AdapterRegistry()
-        self._limit = asyncio.Semaphore(max_concurrent)
+        self._capacity_changed = asyncio.Condition()
+        self._active_count = 0
+        self.max_concurrent = self._validate_concurrency(max_concurrent)
+        self.preserve_incomplete_artifacts = preserve_incomplete_artifacts
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._processes: dict[str, asyncio.subprocess.Process] = {}
         self._commands: dict[str, CommandSpec] = {}
@@ -58,6 +64,30 @@ class ExecutionManager:
         self._cancel_requested: set[str] = set()
         self.post_run_processor = post_run_processor
         self.progress_interval_seconds = progress_interval_seconds
+
+    @staticmethod
+    def _validate_concurrency(value: int) -> int:
+        if type(value) is not int or value < 1:
+            raise ValueError("maximum concurrent runs must be a positive integer")
+        return value
+
+    async def set_max_concurrent(self, value: int) -> None:
+        value = self._validate_concurrency(value)
+        async with self._capacity_changed:
+            self.max_concurrent = value
+            self._capacity_changed.notify_all()
+
+    @asynccontextmanager
+    async def _execution_slot(self):
+        async with self._capacity_changed:
+            await self._capacity_changed.wait_for(lambda: self._active_count < self.max_concurrent)
+            self._active_count += 1
+        try:
+            yield
+        finally:
+            async with self._capacity_changed:
+                self._active_count -= 1
+                self._capacity_changed.notify_all()
 
     async def start(self, request: RunRequest, project_path: Path | None = None) -> RunManifest:
         adapter = self.adapters.get(request.module.adapter)
@@ -74,6 +104,9 @@ class ExecutionManager:
             request, adapter.build_command(request, run_path, executable)
         )
         manifest = self.store.create(run_id, run_path, request, command, version)
+        manifest = self.store.save(manifest.evolve(
+            preserve_incomplete_artifacts=self.preserve_incomplete_artifacts,
+        ))
         self._runs[run_id] = manifest
         self._commands[run_id] = command
         self._run_adapters[run_id] = adapter
@@ -106,8 +139,14 @@ class ExecutionManager:
             await self._terminate_process(process)
         task = self._tasks.get(run_id)
         if task is not None and process is None:
-            self._transition(manifest, RunState.CANCELLED, finished_at=utc_now())
             task.cancel()
+            await self.wait(run_id)
+            if not self._runs[run_id].state.terminal:
+                terminal = self._transition(
+                    manifest, RunState.CANCELLED, finished_at=utc_now(),
+                    artifacts=await asyncio.to_thread(self._collect_artifacts, manifest, RunState.CANCELLED),
+                )
+                await self._post_process(terminal)
         return True
 
     def get(self, run_id: str) -> RunManifest:
@@ -175,6 +214,10 @@ class ExecutionManager:
                 state=RunState.FAILED,
                 finished_at=utc_now(),
                 error="NullBound stopped before the run completed",
+                artifacts=(
+                    manifest.artifacts if manifest.preserve_incomplete_artifacts
+                    else self._collect_artifacts(manifest, RunState.FAILED)
+                ),
             )))
         return tuple(recovered)
 
@@ -190,7 +233,7 @@ class ExecutionManager:
     async def _execute(self, manifest: RunManifest) -> None:
         run_id = manifest.id
         try:
-            async with self._limit:
+            async with self._execution_slot():
                 if run_id in self._cancel_requested:
                     raise asyncio.CancelledError
                 started_clock = time.monotonic()
@@ -256,7 +299,7 @@ class ExecutionManager:
                             error=f"run timed out after {manifest.timeout_seconds} seconds",
                             finished_at=utc_now(), duration_seconds=round(time.monotonic() - started_clock, 3),
                             artifacts=await asyncio.to_thread(
-                                self.store.collect_artifacts, manifest.run_path
+                                self._collect_artifacts, manifest, RunState.FAILED
                             ),
                         )
                         self._publish_output(
@@ -274,7 +317,7 @@ class ExecutionManager:
                         manifest, state, exit_code=exit_code, error=error,
                         finished_at=utc_now(), duration_seconds=round(time.monotonic() - started_clock, 3),
                         artifacts=await asyncio.to_thread(
-                            self.store.collect_artifacts, manifest.run_path
+                            self._collect_artifacts, manifest, state
                         ),
                     )
                     self._publish_output(
@@ -294,7 +337,7 @@ class ExecutionManager:
             terminal = self._transition(
                 manifest, RunState.CANCELLED, finished_at=utc_now(),
                 artifacts=await asyncio.to_thread(
-                    self.store.collect_artifacts, manifest.run_path
+                    self._collect_artifacts, manifest, RunState.CANCELLED
                 ),
             )
             self._publish_output(run_id, "system", "[nullbound] Run cancelled.")
@@ -303,7 +346,7 @@ class ExecutionManager:
             terminal = self._transition(
                 manifest, RunState.FAILED, finished_at=utc_now(), error=str(error),
                 artifacts=await asyncio.to_thread(
-                    self.store.collect_artifacts, manifest.run_path
+                    self._collect_artifacts, manifest, RunState.FAILED
                 ),
             )
             self._publish_output(run_id, "system", f"[nullbound] Run failed: {error}")
@@ -314,6 +357,18 @@ class ExecutionManager:
             self._run_adapters.pop(run_id, None)
             self._recent_output.pop(run_id, None)
             self._cancel_requested.discard(run_id)
+
+    def _collect_artifacts(self, manifest: RunManifest, state: RunState) -> tuple[ArtifactRecord, ...]:
+        if not manifest.preserve_incomplete_artifacts and state != RunState.COMPLETED:
+            try:
+                self.store.discard_artifacts(manifest.run_path)
+                message = "Partial tool artifacts discarded (retention disabled)."
+            except (OSError, ExecutionError) as error:
+                message = f"Artifact cleanup failed: {error}"
+            # This also runs in a worker or startup recovery, without live UI state.
+            with (manifest.run_path / "console.log").open("a", encoding="utf-8") as output:
+                output.write(f"[nullbound] {message}\n")
+        return self.store.collect_artifacts(manifest.run_path)
 
     async def _start_companion(
         self,

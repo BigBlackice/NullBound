@@ -76,6 +76,8 @@ body::after {
   opacity: var(--scanline-opacity);
 }
 button { font-family: inherit; }
+:root[data-crt-overlay="false"] body::after { display: none; }
+:root[data-navigation-badges="false"] .nav-count { display: none; }
 .nicegui-content {
   width: 100%;
   height: 100dvh;

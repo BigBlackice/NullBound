@@ -69,6 +69,16 @@ class EvidenceStore:
     def recover_incomplete(self) -> int:
         return self.database.recover_incomplete_batches(utc_now())
 
+    def navigation_counts(self) -> dict[str, int]:
+        """Count rail badges in SQL without loading project records."""
+        with self.database.read() as connection:
+            row = connection.execute("""SELECT
+                (SELECT COUNT(*) FROM assets) AS assets,
+                (SELECT COUNT(*) FROM findings) AS findings,
+                (SELECT COUNT(*) FROM evidence_records) AS evidence,
+                (SELECT COUNT(*) FROM scope_rules) AS scope""").fetchone()
+        return dict(row)
+
     def transaction(self):
         """Expose one project write transaction for an atomic ingestion batch."""
         return self.database.transaction()

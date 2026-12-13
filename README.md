@@ -13,7 +13,6 @@ python3 -m pip install -r requirements.txt
 python3 ./nullbound.py
 ```
 
-Use `python` in place of `python3` if that is your Python 3 command.
 The launcher automatically uses the project's `.venv` when present. Otherwise,
 it uses your current Python environment. Install requirements into that
 environment manually. Missing dependencies cause an error.
@@ -22,15 +21,26 @@ Open the URL printed in your terminal.
 
 For a desktop window, install [pywebview](https://pywebview.flowrl.com/guide/installation.html) in the same environment and launch with `python3 ./nullbound.py --native`.
 
+## Launch options
+
+- `--host ADDRESS`: bind address; defaults to `127.0.0.1`. Use `0.0.0.0` to listen on all IPv4 interfaces.
+- `--port PORT`: listening port; defaults to `8080` (valid range: 1–65535).
+- `--native`: open a desktop window instead of browser mode; requires pywebview.
+- `-h`, `--help`: show command-line help and exit.
+
+Options can be combined:
+
+```bash
+python3 ./nullbound.py --host 0.0.0.0 --port 8081
+```
+
+Non-localhost access exposes an unauthenticated interface with filesystem access and tool execution. Use only on a trusted network.
+
 ## Tools
 
-Brutepyweb is bundled. Install the external tools you need and make them available on `PATH`: Subfinder, dnsx, Nmap, httpx, gau, ffuf, tlsx, Nuclei, and sqlmap. See [Third-party tools](THIRD_PARTY.md) for upstream sources.
+Brutepyweb is bundled. External tools are Subfinder, dnsx, Nmap, ProjectDiscovery httpx (`httpx-toolkit` on Kali), gau, ffuf, tlsx, Nuclei, and sqlmap. See [Third-party tools](THIRD_PARTY.md) for upstream sources.
 
-Windows users can install missing tools with PowerShell:
-
-```powershell
-.\scripts\setup-tools.ps1
-```
+At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. Linux setup tries apt/dnf/pacman packages first, then upstream Go/Git installs in `.nullbound-tools`; Windows uses `scripts/setup-tools.ps1`. Package installs may require sudo or administrator approval. Declining, installation failures, or non-interactive launches do not prevent startup. Existing tools on `PATH` take priority over local fallbacks.
 
 ## Using NullBound
 
@@ -39,6 +49,8 @@ Windows users can install missing tools with PowerShell:
 - Use **Web Discovery** to populate project assets and **Web Enumeration** to inspect assets under a selected scope rule.
 - Add exact targets, wildcards, or regex rules in **Scope**. Scope is advisory by default. Enable enforcement to block explicitly denied targets.
 - Configure proxies, wordlist folders, and the color palette in **Settings**.
+
+Settings also controls concurrent runs, startup tab restoration, scanlines, and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
 
 Projects are stored under `~/.nullbound/projects/` by default. To back up a project, close NullBound and copy the whole project directory. Credential findings can contain plaintext passwords in saved logs and evidence. Keep the app on localhost or a trusted network because it has no authentication.
 

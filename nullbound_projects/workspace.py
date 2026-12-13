@@ -16,6 +16,7 @@ class ProjectWorkspace:
         self,
         store: ProjectStore,
         session_store: WorkspaceSessionStore | None = None,
+        restore_tabs: bool = True,
     ) -> None:
         self.store = store
         self.session_store = session_store or WorkspaceSessionStore(
@@ -23,7 +24,8 @@ class ProjectWorkspace:
         )
         self.open_projects: list[Project] = []
         self.active_project_id: str | None = None
-        self._restore()
+        if restore_tabs:
+            self._restore()
 
     def create(self, name: str, parent: Path | None = None) -> Project:
         project_store = self.store if parent is None else ProjectStore(parent)

@@ -18,6 +18,16 @@ from nullbound_projects import (
 
 
 class ProjectStoreTests(unittest.TestCase):
+    def test_tab_restoration_can_be_disabled_without_deleting_projects(self) -> None:
+        workspace = ProjectWorkspace(self.store)
+        project = workspace.create("Saved")
+        fresh = ProjectWorkspace(self.store, restore_tabs=False)
+        self.assertEqual(fresh.open_projects, [])
+        self.assertIsNone(fresh.active_project_id)
+        self.assertTrue((project.path / "project.json").is_file())
+        fresh.open(project.path)
+        self.assertEqual(ProjectWorkspace(self.store).open_projects, [project])
+
     def setUp(self) -> None:
         self.temporary_directory = TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)

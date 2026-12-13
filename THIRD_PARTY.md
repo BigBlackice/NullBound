@@ -1,8 +1,12 @@
 # Third-party software
 
-Brutepyweb is the only tool included in NullBound releases. Linux and Kali users
-install external tools independently and make their executables available on
-`PATH`. Windows users can use `scripts/setup-tools.ps1` to install missing tools.
+Brutepyweb is the only tool included in NullBound releases. At startup, NullBound
+checks external tools and offers an optional terminal install prompt. Linux setup
+uses `scripts/setup-tools.sh`: configured apt/dnf/pacman packages first, then
+upstream Go installs or a sqlmap Git checkout. Windows setup uses
+`scripts/setup-tools.ps1`. Operators can instead manage all tools independently
+on `PATH`. No installation occurs without explicit consent from the launcher;
+the shell script also supports a read-only `--check` mode.
 Keep locally installed tools, including the ignored `.nullbound-tools`
 directory, out of NullBound release archives, containers, and VM images.
 

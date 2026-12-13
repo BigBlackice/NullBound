@@ -182,7 +182,8 @@ The persistent shell should include:
 - When the operator is inside a project, the run is attached to that project
   automatically and may use project assets as targets. Outside a project, the run
   remains unattached.
-- A denied target cannot be launched accidentally.
+- Explicitly denied targets are blocked when the operator enables scope
+  enforcement; scope remains advisory otherwise.
 - Project-attached raw artifacts and complete manifests remain available after
   restarting the app; intentionally transient no-project runs do not.
 - The main workflow is usable without an interactive terminal.
@@ -204,7 +205,8 @@ The persistent shell should include:
   relationships; start with explicit parser links and conservative URL-to-host
   correlation without guessing registrable-domain boundaries.
 - [x] Automatically parse project-attached terminal runs into the evidence index.
-  Native parsers cover Subfinder/dnsx/httpx/gau/tlsx JSONL and Nmap XML;
+  Native parsers cover Subfinder/dnsx/httpx/gau/tlsx/Nuclei JSONL, Nmap XML,
+  ffuf JSON, sqlmap text, and Brutepyweb console output (plus legacy JSONL);
   no-project runs remain session-only and never create a project database.
 - [x] Drive Assets from normalized project records with live filtering through the
   global top-bar search, multi-row selection/actions, and per-row context actions
@@ -215,7 +217,8 @@ The persistent shell should include:
   current scope rules.
 - [x] Keep Scope limited to explicit portable scope rules and allow operators to
   add domains, wildcard domains, IPs, CIDRs, exact URLs, and conservative wildcard
-  URL patterns manually.
+  URL patterns manually, plus explicitly marked regex rules with length validation
+  and cached compilation.
 - [x] Refresh open Assets, Findings, and Evidence result tables when any concurrent
   project run finishes evidence indexing, and update Runs on lifecycle changes.
   Replace only the affected table rows and inspector data so searches, filters, and
@@ -274,25 +277,53 @@ their established colors when real records populate those views:
   separate flag; unmatched discoveries enter deliberate review rather than being
   silently treated as authorized.
 
-Suggested run layout:
+Current project/run layout:
 
 ```text
 project/
   project.json
+  scope.json
   project.db
+  wordlists/
+    web-content/
+    passwords/
   runs/
-    2026-09-06T192251Z_<run-id>/
-      manifest.json
+    RUN-<UTC timestamp>-<suffix>/
+      run.json
+      console.log
       stdout.log
       stderr.log
-      raw/
-      staging/
-      exports/
+      artifacts/
 ```
 
-Run directories are append-only by application policy. SHA-256 hashes in the
-manifest provide integrity checks; an ordinary folder should not be described as
-physically immutable.
+Wordlist fallback directories are configurable. Run manifests are updated as runs
+progress; SHA-256 artifact hashes in `run.json` provide integrity checks. Neither
+the manifests nor ordinary run folders should be described as physically immutable.
+
+## First-release polish still to verify or finish
+
+- [x] Persist and apply General execution settings: live concurrency changes
+  affect queued runs without stopping active ones; incomplete-artifact retention
+  is captured per new run, with logs/manifests always retained; project-tab
+  restoration is configurable for app startup without closing current tabs.
+- [x] Persist and apply the CRT overlay and navigation-badge display toggles
+  immediately. Badge totals use cached SQL counts rather than loading records.
+  Remove the unused Compact/Comfortable density selector entirely.
+- [ ] Bound regex scope matching time or restrict supported expressions. The
+  current 512-character limit and compile cache do not prevent catastrophic
+  backtracking in Python `re`; a pathological operator-defined pattern can stall
+  scope evaluation against discovered data.
+- [ ] Finish concise retention/cleanup documentation: explain when session-only
+  runs disappear, the explicit attach/delete prompt, and that closing a project tab
+  does not delete its evidence. Whole-project backup is already documented.
+- [ ] Perform a fresh Kali/Linux end-to-end smoke test with real installed tools,
+  including discovery, enumeration, normalization, evidence, and proxy behavior.
+  Unit/integration tests are not a substitute for checking current tool versions.
+- [ ] Verify optional native-window startup on the supported desktop environments
+  with pywebview installed; launcher argument tests do not exercise a real window.
+
+These are release-polish and verification items, not a requirement to implement
+the deferred integrations, workflow editor, or customization roadmap below.
 
 ## Long-term performance and scale
 
@@ -331,8 +362,9 @@ Make this the next capability focus before the generic saved-workflow system.
 Provide three task-oriented module groups: **Discovery modules** populate the
 project inventory from scope seeds, **Enumeration modules** perform deeper work
 against the discovered inventory, and **Attack modules** validate server-side
-weaknesses that can provide an initial foothold. Every handoff is operator-reviewed;
-no stage silently launches the next one.
+weaknesses that can provide an initial foothold. Operators explicitly launch each
+module; the reviewed built-in chain then runs its stages automatically. Handoffs
+between Discovery, Enumeration, and Attack remain operator-controlled.
 
 - [x] Keep one Launchpad page, but divide it into four clearly separated groups:
   **Single-tool launchers**, **Discovery modules**, **Enumeration modules**, and
@@ -386,9 +418,9 @@ no stage silently launches the next one.
 - [x] Preserve the ordinary run contract for enumeration modules: exact command or
   operation preview, health state, timeout and cancellation, live output, raw
   artifacts, normalization, evidence provenance, and project-filtered history.
-- [x] Require an active project only for scope-driven Discovery, Enumeration, and
-  Attack modules. Preserve direct, no-project execution for every compatible
-  single-tool launcher.
+- [x] Require an active project for scope-driven Discovery and Enumeration.
+  Preserve direct, no-project execution for compatible single-tool launchers,
+  including the single-tool Attack launchers.
 
 ### Server-side attack validation
 
@@ -429,10 +461,12 @@ DOM analysis, CORS, clickjacking, and client-side OAuth abuse to a later release
   credential testing, IDOR/BOLA, privilege boundaries, cross-tenant access, and
   unsafe administrative API operations without exposing secrets in commands,
   logs, manifests, or evidence.
-- [x] Classify Attack profiles as **safe**, **stateful**, or **intrusive** and show
-  the classification, request/concurrency limits, authentication context, scope
-  decision, and immutable target snapshot before launch. Stateful or intrusive
-  profiles require explicit confirmation even when scope enforcement is advisory.
+- [x] Provide conservative built-in Attack profiles and require explicit
+  authorization confirmation for sqlmap and Brutepyweb even when scope enforcement
+  is advisory. Preserve command previews and the captured targets in run manifests.
+- Add a common **safe**, **stateful**, or **intrusive** classification and a
+  consistent preflight summary of request/concurrency limits, authentication
+  context, and scope decisions before expanding the Attack profile catalog.
 - [x] Promote a candidate to a validated finding only when the run preserves a
   reproducible proof such as a redacted request/response, read-only service result,
   tool match, or correlated OAST callback. Preserve raw artifacts and complete
@@ -465,16 +499,16 @@ usage. These are roadmap notes, not first-release requirements.
   status, output, cancellation, failure, and retry without flattening them into one
   opaque process.
 - Add saved multi-tool workflows with explicit inputs and outputs.
-- Store relationships between assets, findings, artifacts, and runs as part of
-  the Evidence model.
-- Add a useful relationship view inside Evidence only after real project data
-  can drive it.
+- [x] Persist typed asset relationships and finding/observation provenance linking
+  normalized records to source runs and artifacts in the Evidence model.
+- [x] Display real project evidence as a scope-anchored, lazily expanded hierarchy
+  with asset-type buckets, linked records, and basic inspector relationships.
 - [x] Add per-tool proxy capability declarations and configuration.
 - [x] Connect **Settings > Proxy** to application-level HTTP/SOCKS configuration
   and show which adapters support the selected protocol.
-- Keep proxy routing implementation-agnostic: support ZAP, Burp, generic
-  HTTP(S) proxies, and SOCKS jumphosts through the same host, port,
-  authentication, bypass, and CA-trust controls. Burp compatibility is optional
+- [x] Keep proxy host, port, HTTP/SOCKS5 routing, and CA-trust configuration
+  independent of the proxy product; ZAP is not required just to use a proxy.
+- Add proxy authentication and bypass controls when needed. Burp compatibility is optional
   interoperability and must never become a dependency or required paid workflow.
 - [x] Clearly identify tools whose traffic cannot be routed through the configured
   HTTP or SOCKS proxy.
@@ -501,7 +535,7 @@ stateful systems, and internal libraries for reusable behavior.
   names into candidate assets with source provenance.
 - [x] Keep `dnsx` available as a standalone DNS resolution and record-enrichment
   launcher with JSONL normalization, executable health/version checks, and setup
-  support; also use it as the second stage of the planned Subfinder -> dnsx workflow.
+  support; also use it as the second stage of the implemented Web Discovery workflow.
 - [x] Add ProjectDiscovery `httpx` for reachability checks, HTTP metadata, and
   validation of output from `subfinder` and other discovery adapters.
 - Add Katana for scoped crawling and normalize URLs, forms, parameters, and
@@ -563,7 +597,15 @@ contract is stable through real use.
 - [x] Use a validated declarative catalog for common CLI profiles and dedicated
   Python adapters for behavior the catalog cannot express.
 - [x] Detect missing executables, capture versions, and provide an optional
-  Windows setup script. Linux and Kali users manage their own tool installations.
+  startup terminal install prompt, skipping it for non-interactive launches.
+  Missing/incompatible tools, declined setup, and installer failures warn without
+  blocking normal startup. Recognize Kali's `httpx-toolkit` executable.
+- [x] Add opt-in Linux setup using configured apt/dnf/pacman package candidates
+  first, then upstream Go installs (including gau) or Git for sqlmap. Keep source
+  installs in ignored `.nullbound-tools`, preserve working system tools, and never
+  upgrade the system or change repositories. Use the existing PowerShell installer
+  on Windows, restricted to the missing tool list; refresh local PATH fallbacks
+  before rechecking so installed tools work in the same app launch.
 - Stabilize and document a public adapter API only when external adapters are in
   scope.
 - Add importable tool packs with explicit version compatibility only after that API.
@@ -579,9 +621,8 @@ a clear need:
 - System-wide transparent proxying.
 - A one-for-one recreation of the complete ZAP interface. Replace common manual
   workflows with NullBound-native views based on actual operator needs instead.
-- Automatic `apt`, `pacman`, or other privileged package-manager calls.
+- Unattended privileged package installation, repository changes, and system upgrades.
 - Decorative globes, ambient animations, or metrics without operator value.
-- Multiple finished visual themes before the primary design system is stable.
 
 ## Cross-cutting engineering requirements
 
@@ -609,8 +650,8 @@ a clear need:
   project roots.
 - [x] Test scope enforcement, command construction, cancellation, parsers,
   migrations, and provenance.
-- [x] Document data retention, whole-project backup, session-run cleanup, and the
-  absence of silent project evidence deletion.
+- [x] Document whole-project backup and plaintext credential evidence handling.
+  Remaining retention/cleanup documentation is tracked under first-release polish.
 - [x] Document how operators install external tools and keep the local
   `.nullbound-tools` directory out of release artifacts.
 

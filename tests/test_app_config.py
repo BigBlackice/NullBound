@@ -62,6 +62,9 @@ class AppConfigTests(unittest.TestCase):
         with (
             patch("nullbound_execution.ExecutionManager"),
             patch("settings.app_settings.OperatorSettingsStore"),
+            patch("nullbound_projects.ProjectStore"),
+            patch("nullbound_projects.ProjectWorkspace"),
+            patch("app_tool_setup.check_startup_tools") as tool_check,
             patch.object(app, "on_startup") as on_startup,
             patch.dict(app.native.settings, clear=True),
             patch.dict(app.native.window_args, clear=True),
@@ -69,6 +72,7 @@ class AppConfigTests(unittest.TestCase):
             patch("builtins.print") as print_message,
         ):
             run(["--native", "--port", "9090"])
+            tool_check.assert_called_once_with()
             native_options = ui_run.call_args.kwargs
             on_startup.assert_not_called()
             run(["--host", "::", "--port", "9091"])

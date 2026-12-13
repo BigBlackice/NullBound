@@ -145,6 +145,7 @@ class DashboardUI:
         execution_manager: ExecutionManager | None = None,
         module_catalog: ModuleCatalog | None = None,
         settings_store: OperatorSettingsStore | None = None,
+        project_workspace: ProjectWorkspace | None = None,
     ) -> None:
         self.app_config = app_config or AppConfig()
         self.settings_store = settings_store or OperatorSettingsStore()
@@ -239,14 +240,20 @@ class DashboardUI:
             module.id: False for module in modules if module.eyebrow == "attack"
         }
         self._pending_project: tuple[str, Path] | None = None
-        self.execution_manager = execution_manager or ExecutionManager()
+        settings = self.settings_store.settings
+        self.execution_manager = execution_manager or ExecutionManager(
+            max_concurrent=settings.max_concurrent_runs,
+            preserve_incomplete_artifacts=settings.preserve_incomplete_artifacts,
+        )
         self.web_discovery_module = WebDiscoveryModule(
             self.execution_manager, self.module_catalog
         )
         self.web_enumeration_module = WebEnumerationModule(
             self.execution_manager, self.module_catalog
         )
-        self.project_workspace = ProjectWorkspace(project_store or ProjectStore())
+        self.project_workspace = project_workspace or ProjectWorkspace(
+            project_store or ProjectStore(), restore_tabs=settings.restore_project_tabs,
+        )
         self._reset_ffuf_wordlist_defaults()
         self._reset_password_wordlist_defaults()
         self._ffuf_wordlist_project_id = self.active_project_id
@@ -793,7 +800,11 @@ class DashboardUI:
         ui.add_head_html(ESCAPE_KEY_BEHAVIOR)
         ui.add_head_html(
             "<script>document.documentElement.dataset.theme = "
-            f"{json.dumps(self.settings_store.settings.theme)};</script>"
+            f"{json.dumps(self.settings_store.settings.theme)};"
+            "document.documentElement.dataset.crtOverlay = "
+            f"{json.dumps(str(self.settings_store.settings.crt_overlay).lower())};"
+            "document.documentElement.dataset.navigationBadges = "
+            f"{json.dumps(str(self.settings_store.settings.navigation_badges).lower())};</script>"
         )
         ui.colors(
             primary="var(--interactive)",
@@ -1763,7 +1774,10 @@ class DashboardUI:
                 evidence_marker = None
 
         launchpad_module_id = module_id if self.active_view == "launchpad" else ""
-        if self.active_view != "runs" and evidence_marker is None and not launchpad_module_id:
+        if (
+            self.active_view != "runs" and evidence_marker is None and not launchpad_module_id
+            and not getattr(self, "nav_badges", {})
+        ):
             return
         if self._client is not None:
             self._client.safe_invoke(
@@ -1778,6 +1792,7 @@ class DashboardUI:
         launchpad_module_id: str = "",
     ) -> None:
         """Refresh only the active table host after a run metadata event."""
+        self.refresh_navigation_badges()
         if launchpad_module_id:
             label = self.module_state_labels.get(launchpad_module_id)
             if label is not None:
@@ -1980,6 +1995,7 @@ class DashboardUI:
         if self._password_wordlist_project_id != self.active_project_id:
             self._reset_password_wordlist_defaults()
             self._password_wordlist_project_id = self.active_project_id
+        self.refresh_navigation_badges()
         self.render_topbar()
         if self.active_view in FUNCTIONAL_VIEWS:
             self.render_workspace()
@@ -2043,6 +2059,7 @@ class DashboardUI:
     def render_rail(self) -> None:
         self.rail.clear()
         self.nav_buttons = {}
+        self.nav_badges = {}
         with self.rail:
             with ui.element("div").classes("brand"):
                 ui.image(FAVICON_DATA_URL).classes("brand-mark").props("fit=contain")
@@ -2061,8 +2078,8 @@ class DashboardUI:
                     self.nav_buttons[view_id] = nav_button
                     icon(icon_name)
                     ui.label(label)
-                    if count:
-                        ui.label(count).classes("nav-count")
+                    if view_id != "launchpad":
+                        self.nav_badges[view_id] = ui.label(count).classes("nav-count")
 
             ui.element("div").classes("rail-spacer")
             ui.label("SYSTEM").classes("rail-label")
@@ -2076,7 +2093,43 @@ class DashboardUI:
                 icon("settings")
                 ui.label("Settings")
 
+        self.refresh_navigation_badges()
+
+    def refresh_navigation_badges(self) -> None:
+        badges = getattr(self, "nav_badges", {})
+        if not badges or not self.settings_store.settings.navigation_badges:
+            return
+        store = self.active_evidence_store()
+        counts = {}
+        if store is not None:
+            token = (self.active_project_id, store.change_token())
+            cached = getattr(self, "_navigation_count_cache", None)
+            if cached is None or cached[0] != token:
+                cached = (token, store.navigation_counts())
+                self._navigation_count_cache = cached
+            counts = dict(cached[1])
+        run_root = (
+            self.active_project.path / "runs" if self.active_project is not None
+            else self.execution_manager.store.standalone_root
+        )
+        try:
+            run_version = run_root.stat().st_mtime_ns
+        except FileNotFoundError:
+            run_version = None
+        run_token = (run_root, run_version)
+        run_cached = getattr(self, "_navigation_run_count_cache", None)
+        if run_cached is None or run_cached[0] != run_token:
+            run_cached = (run_token, sum(
+                run.project_id == self.active_project_id
+                for run in self.execution_manager.list_runs(tuple(project.path for project in self.projects))
+            ))
+            self._navigation_run_count_cache = run_cached
+        counts["runs"] = run_cached[1]
+        for view_id, label in badges.items():
+            label.set_text(f"{counts.get(view_id, 0):02d}")
+
     def update_rail_selection(self) -> None:
+        self.refresh_navigation_badges()
         for view_id, button in self.nav_buttons.items():
             if view_id == "settings":
                 if self.settings_open:
@@ -4116,9 +4169,23 @@ class DashboardUI:
 
         with ui.element("section").classes("settings-group"):
             ui.label("EXECUTION").classes("settings-group-title")
-            self.render_setting_field("MAX CONCURRENT RUNS", "3")
-            ui.checkbox("Preserve incomplete run artifacts", value=True).props("dense").classes("setting-check")
-            ui.checkbox("Restore open project tabs on startup", value=True).props("dense").classes("setting-check")
+            settings = self.settings_store.settings
+            field = self.render_setting_field("MAX CONCURRENT RUNS", str(settings.max_concurrent_runs))
+            field.props("type=number min=1 step=1")
+            field.on_value_change(partial(self.change_runtime_setting, "max_concurrent_runs"))
+            ui.label("APPLIES TO QUEUED RUNS / ACTIVE RUNS ARE NOT STOPPED").classes("settings-note")
+            ui.checkbox(
+                "Preserve incomplete run artifacts", value=settings.preserve_incomplete_artifacts,
+                on_change=partial(self.change_runtime_setting, "preserve_incomplete_artifacts"),
+            ).props("dense").classes("setting-check")
+            ui.label(
+                "WHEN OFF: NEW FAILED/CANCELLED RUNS DISCARD PARTIAL TOOL ARTIFACTS; LOGS ARE KEPT"
+            ).classes("settings-note")
+            ui.checkbox(
+                "Restore open project tabs on startup", value=settings.restore_project_tabs,
+                on_change=partial(self.change_runtime_setting, "restore_project_tabs"),
+            ).props("dense").classes("setting-check")
+            ui.label("TAB RESTORATION TAKES EFFECT ON RESTART").classes("settings-note")
 
         settings = self.settings_store.settings
         with ui.element("section").classes("settings-group"):
@@ -4583,11 +4650,38 @@ class DashboardUI:
 
         with ui.element("section").classes("settings-group"):
             ui.label("DISPLAY").classes("settings-group-title")
-            ui.select(["Compact", "Comfortable"], value="Compact").props("dense outlined").classes(
-                "config-control settings-select"
+            settings = self.settings_store.settings
+            ui.checkbox(
+                "CRT scanline overlay", value=settings.crt_overlay,
+                on_change=partial(self.change_runtime_setting, "crt_overlay"),
+            ).props("dense").classes("setting-check")
+            ui.checkbox(
+                "Show navigation badges", value=settings.navigation_badges,
+                on_change=partial(self.change_runtime_setting, "navigation_badges"),
+            ).props("dense").classes("setting-check")
+
+    async def change_runtime_setting(self, name: str, event: events.ValueChangeEventArguments) -> None:
+        previous = getattr(self.settings_store.settings, name)
+        try:
+            value = int(str(event.value)) if name == "max_concurrent_runs" else event.value
+            if value == previous:
+                return
+            settings = self.settings_store.update(**{name: value})
+        except (OSError, ValueError, TypeError) as error:
+            event.sender.set_value(str(previous) if name == "max_concurrent_runs" else previous)
+            ui.notify(str(error), type="negative")
+            return
+        if name == "max_concurrent_runs":
+            await self.execution_manager.set_max_concurrent(settings.max_concurrent_runs)
+        elif name == "preserve_incomplete_artifacts":
+            self.execution_manager.preserve_incomplete_artifacts = settings.preserve_incomplete_artifacts
+        elif name in {"crt_overlay", "navigation_badges"}:
+            attribute = "crtOverlay" if name == "crt_overlay" else "navigationBadges"
+            ui.run_javascript(
+                f"document.documentElement.dataset.{attribute} = {json.dumps(str(value).lower())};"
             )
-            ui.checkbox("CRT scanline overlay", value=True).props("dense").classes("setting-check")
-            ui.checkbox("Show navigation badges", value=True).props("dense").classes("setting-check")
+            if name == "navigation_badges":
+                self.refresh_navigation_badges()
 
     def change_theme(self, event: events.ValueChangeEventArguments) -> None:
         previous = self.settings_store.settings.theme
@@ -4733,9 +4827,11 @@ def build_ui(
     app_config: AppConfig | None = None,
     execution_manager: ExecutionManager | None = None,
     settings_store: OperatorSettingsStore | None = None,
+    project_workspace: ProjectWorkspace | None = None,
 ) -> None:
     DashboardUI(
         app_config=app_config,
         execution_manager=execution_manager,
         settings_store=settings_store,
+        project_workspace=project_workspace,
     ).build()

@@ -7,5 +7,10 @@
   "proxy_ca_certificate": "",
   "web_wordlist_directory": "wordlists/web-content",
   "password_wordlist_directory": "wordlists/passwords",
-  "theme": "modern"
+  "theme": "modern",
+  "max_concurrent_runs": 3,
+  "preserve_incomplete_artifacts": true,
+  "restore_project_tabs": true,
+  "crt_overlay": true,
+  "navigation_badges": true
 }

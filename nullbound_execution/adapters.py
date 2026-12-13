@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from functools import lru_cache
 import asyncio
 import os
 from pathlib import Path
@@ -308,6 +309,38 @@ class HttpxAdapter(DeclarativeAdapter):
     version_required = True
     proxy_protocols = ("http", "socks5")
     proxy_argument = "-proxy"
+
+    @staticmethod
+    @lru_cache(maxsize=32)
+    def _is_httpx(executable: str, modified: int, size: int) -> bool:
+        # Only needed when Python HTTPX shadows an installed local fallback.
+        try:
+            result = subprocess.run(
+                [executable, "-version", "-no-color"], capture_output=True,
+                text=True, timeout=5, check=False,
+                **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+            )
+            return result.returncode == 0 and bool(
+                HttpxAdapter().parse_version((result.stdout + result.stderr).splitlines())
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def resolve_executable(self, request: RunRequest) -> str:
+        configured = request.module.path
+        if configured == "httpx" or _is_within(Path(configured), LOCAL_TOOLS_ROOT):
+            toolkit = _which_outside_local_tools("httpx-toolkit")
+            if toolkit:
+                return toolkit
+            local = LOCAL_TOOLS_ROOT / "bin" / ("httpx.exe" if os.name == "nt" else "httpx")
+            if local.is_file():
+                system = _which_outside_local_tools("httpx")
+                if system:
+                    stat = Path(system).stat()
+                    if self._is_httpx(system, stat.st_mtime_ns, stat.st_size):
+                        return system
+                return str(local)
+        return super().resolve_executable(request)
 
     def version_arguments(self) -> tuple[str, ...]:
         return ("-version", "-no-color")

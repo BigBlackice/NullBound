@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 import socket
 import subprocess
@@ -520,6 +521,144 @@ class AdapterTests(unittest.TestCase):
 
 
 class ExecutionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrency_changes_wake_waiters_and_do_not_stop_active_slots(self) -> None:
+        manager = self.manager
+        entered = [asyncio.Event() for _ in range(3)]
+        release = [asyncio.Event() for _ in range(3)]
+
+        async def hold(index):
+            async with manager._execution_slot():
+                entered[index].set()
+                await release[index].wait()
+
+        tasks = [asyncio.create_task(hold(index)) for index in range(3)]
+        try:
+            await asyncio.wait_for(entered[0].wait(), 2)
+            self.assertFalse(entered[1].is_set())
+            await manager.set_max_concurrent(2)
+            await asyncio.wait_for(entered[1].wait(), 2)
+            await manager.set_max_concurrent(1)
+            release[0].set()
+            await tasks[0]
+            self.assertFalse(entered[2].is_set())
+            self.assertFalse(tasks[1].done())
+            release[1].set()
+            await asyncio.wait_for(entered[2].wait(), 2)
+            for invalid in (0, -1, True, 1.5):
+                with self.assertRaises(ValueError):
+                    await manager.set_max_concurrent(invalid)
+        finally:
+            for event in release:
+                event.set()
+            await asyncio.gather(*tasks)
+
+    async def test_partial_artifacts_follow_per_run_retention_but_logs_are_kept(self) -> None:
+        script = (
+            "from pathlib import Path; import sys; "
+            "Path('artifacts/partial.txt').write_text('partial'); "
+            "print('diagnostic', flush=True); sys.exit(1)"
+        )
+        for preserve in (True, False):
+            with self.subTest(preserve=preserve):
+                self.manager.preserve_incomplete_artifacts = preserve
+                run = await self.manager.start(request_for(script))
+                # Changing the default must not change the policy of an existing run.
+                self.manager.preserve_incomplete_artifacts = not preserve
+                finished = await self.manager.wait(run.id)
+                self.assertEqual(finished.state, RunState.FAILED)
+                self.assertEqual(bool(finished.artifacts), preserve)
+                self.assertEqual((finished.run_path / "artifacts/partial.txt").exists(), preserve)
+                self.assertIn("diagnostic", (finished.run_path / "console.log").read_text())
+                self.assertEqual(self.store.load(finished.run_path).preserve_incomplete_artifacts, preserve)
+
+    async def test_completed_artifacts_are_kept_when_partial_retention_is_off(self) -> None:
+        self.manager.preserve_incomplete_artifacts = False
+        run = await self.manager.start(request_for(
+            "from pathlib import Path; Path('artifacts/result.txt').write_text('complete')"
+        ))
+        finished = await self.manager.wait(run.id)
+        self.assertEqual(finished.state, RunState.COMPLETED)
+        self.assertTrue(finished.artifacts)
+
+    async def test_cancelled_and_timed_out_artifacts_are_discarded_when_disabled(self) -> None:
+        script = (
+            "from pathlib import Path; import time; "
+            "Path('artifacts/partial.txt').write_text('partial'); "
+            "print('started', flush=True); time.sleep(30)"
+        )
+        self.manager.preserve_incomplete_artifacts = False
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                request = replace(request_for(script), timeout_seconds=1)
+                run = await self.manager.start(request)
+                if cancel:
+                    async def wait_for_artifact():
+                        while not (run.run_path / "artifacts/partial.txt").exists():
+                            await asyncio.sleep(.01)
+                    await asyncio.wait_for(wait_for_artifact(), 3)
+                    await self.manager.cancel(run.id)
+                finished = await asyncio.wait_for(self.manager.wait(run.id), 5)
+                self.assertEqual(finished.state, RunState.CANCELLED if cancel else RunState.FAILED)
+                self.assertEqual(finished.artifacts, ())
+                self.assertTrue((finished.run_path / "console.log").is_file())
+                self.assertFalse((finished.run_path / "artifacts/partial.txt").exists())
+
+    async def test_interrupted_run_recovery_uses_the_captured_retention_policy(self) -> None:
+        request = request_for("pass")
+        run_id, run_path = self.store.reserve()
+        command = CommandSpec(sys.executable, ("-c", "pass"))
+        manifest = self.store.create(run_id, run_path, request, command, "test")
+        self.store.save(manifest.evolve(preserve_incomplete_artifacts=False))
+        (run_path / "artifacts/partial.txt").write_text("partial")
+        (run_path / "console.log").write_text("diagnostic")
+        recovered = self.manager.recover_incomplete()[0]
+        self.assertEqual(recovered.state, RunState.FAILED)
+        self.assertFalse((run_path / "artifacts/partial.txt").exists())
+        self.assertIn("diagnostic", (run_path / "console.log").read_text())
+
+    async def test_recovery_cleanup_failure_preserves_artifacts_and_diagnostic(self) -> None:
+        request = request_for("pass")
+        run_id, run_path = self.store.reserve()
+        manifest = self.store.create(
+            run_id, run_path, request, CommandSpec(sys.executable, ("-c", "pass")), "test",
+        )
+        self.store.save(manifest.evolve(preserve_incomplete_artifacts=False))
+        artifact = run_path / "artifacts/partial.txt"
+        artifact.write_text("partial")
+        with patch.object(self.store, "discard_artifacts", side_effect=OSError("locked")):
+            recovered = self.manager.recover_incomplete()[0]
+        self.assertEqual(recovered.state, RunState.FAILED)
+        self.assertTrue(artifact.exists())
+        self.assertEqual(len(recovered.artifacts), 1)
+        self.assertIn("Artifact cleanup failed: locked", (run_path / "console.log").read_text())
+
+    async def test_queued_cancellation_discards_only_its_own_artifacts(self) -> None:
+        self.manager.preserve_incomplete_artifacts = False
+        async with self.manager._execution_slot():
+            run = await self.manager.start(request_for("raise RuntimeError('must not launch')"))
+            (run.run_path / "artifacts/input.txt").write_text("queued input")
+            await self.manager.cancel(run.id)
+            finished = await self.manager.wait(run.id)
+        self.assertEqual(finished.state, RunState.CANCELLED)
+        self.assertFalse((run.run_path / "artifacts/input.txt").exists())
+        self.assertTrue((run.run_path / "run.json").exists())
+
+    async def test_artifact_cleanup_refuses_redirected_directory(self) -> None:
+        root = Path(self.temporary_directory.name)
+        run_path = root / "cleanup-run"
+        run_path.mkdir()
+        external = root / "not-run-data"
+        external.mkdir()
+        sentinel = external / "keep.txt"
+        sentinel.write_text("keep")
+        try:
+            (run_path / "artifacts").symlink_to(external, target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks are unavailable")
+        with self.assertRaises(ExecutionError):
+            self.store.discard_artifacts(run_path)
+        self.assertEqual(sentinel.read_text(), "keep")
+
     async def test_direct_brutepyweb_streams_before_exit_and_indexes_findings(self) -> None:
         root = Path(self.temporary_directory.name)
         tool = root / "fake_brutepyweb.py"

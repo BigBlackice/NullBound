@@ -9,6 +9,27 @@ from settings.app_settings import OperatorSettings, OperatorSettingsStore
 
 
 class OperatorSettingsTests(unittest.TestCase):
+    def test_execution_and_display_preferences_persist(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            store = OperatorSettingsStore(path)
+            changes = dict(
+                max_concurrent_runs=5, preserve_incomplete_artifacts=False,
+                restore_project_tabs=False, crt_overlay=False, navigation_badges=False,
+            )
+            store.update(**changes)
+            loaded = OperatorSettingsStore(path).settings
+            for name, value in changes.items():
+                self.assertEqual(getattr(loaded, name), value)
+
+    def test_invalid_execution_and_display_preferences_are_rejected(self) -> None:
+        for value in (0, -1, True, 2.5, "3"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                OperatorSettings.from_mapping({"schema_version": 1, "max_concurrent_runs": value})
+        for name in ("crt_overlay", "navigation_badges", "restore_project_tabs", "preserve_incomplete_artifacts"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                OperatorSettings.from_mapping({"schema_version": 1, name: "false"})
+
     def test_missing_settings_file_uses_shipped_defaults(self) -> None:
         defaults_file = Path(__file__).resolve().parents[1] / "settings" / "settings.json"
         with TemporaryDirectory() as directory:

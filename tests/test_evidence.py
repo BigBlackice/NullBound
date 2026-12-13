@@ -107,6 +107,9 @@ class EvidenceFrameworkTests(unittest.TestCase):
         evidence = self.store.list_evidence(asset_id=assets[0].id)
 
         self.assertEqual(result.assets_created, 1)
+        self.assertEqual(self.store.navigation_counts(), {
+            "assets": 1, "findings": 0, "evidence": 2, "scope": 2,
+        })
         self.assertEqual(result.assets_matched, 1)
         self.assertEqual(len(assets), 1)
         self.assertEqual(assets[0].scope, ScopeDisposition.ALLOWED)

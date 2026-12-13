@@ -158,6 +158,7 @@ class RunManifest:
     proxy_url: str | None = None
     timeout_seconds: int | None = None
     started_at: str | None = None
+    preserve_incomplete_artifacts: bool = True
     finished_at: str | None = None
     exit_code: int | None = None
     duration_seconds: float | None = None
@@ -193,6 +194,7 @@ class RunManifest:
                 int(data["timeout_seconds"]) if data.get("timeout_seconds") is not None else None
             ),
             proxy_url=data.get("proxy_url"),
+            preserve_incomplete_artifacts=bool(data.get("preserve_incomplete_artifacts", True)),
             created_at=str(data["created_at"]), started_at=data.get("started_at"),
             finished_at=data.get("finished_at"), exit_code=data.get("exit_code"),
             duration_seconds=data.get("duration_seconds"),
@@ -225,6 +227,7 @@ class RunManifest:
             "executable": self.executable, "arguments": list(self.arguments),
             "proxy_url": self.proxy_url,
             "timeout_seconds": self.timeout_seconds,
+            "preserve_incomplete_artifacts": self.preserve_incomplete_artifacts,
             "created_at": self.created_at, "started_at": self.started_at,
             "finished_at": self.finished_at, "exit_code": self.exit_code,
             "duration_seconds": self.duration_seconds,

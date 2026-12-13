@@ -3,7 +3,8 @@ param(
     [switch]$CheckOnly,
     [switch]$Force,
     [switch]$SkipNmap,
-    [switch]$NoPersistPath
+    [switch]$NoPersistPath,
+    [string]$OnlyTools
 )
 
 Set-StrictMode -Version Latest
@@ -39,16 +40,16 @@ $VersionChecks = @{
     subfinder = @{ Arguments = @('-version'); Pattern = '(?i)subfinder' }
     dnsx  = @{ Arguments = @('-version'); Pattern = '(?i)dnsx' }
     nmap  = @{ Arguments = @('--version'); Pattern = '(?i)nmap version' }
-    httpx = @{ Arguments = @('-version'); Pattern = '(?i)httpx' }
+    httpx = @{ Arguments = @('-version'); Pattern = '(?i)current(?: httpx)? version:?\s+v?[0-9]' }
     gau   = @{ Arguments = @('--version'); Pattern = '(?i)(gau|v\d+\.)' }
     ffuf  = @{ Arguments = @('-V'); Pattern = '(?i)ffuf' }
     tlsx  = @{ Arguments = @('-version'); Pattern = '(?i)tlsx' }
     nuclei = @{ Arguments = @('-version'); Pattern = '(?i)nuclei' }
-    sqlmap = @{ Arguments = @('--version'); Pattern = '(?i)sqlmap' }
+    sqlmap = @{ Arguments = @('--version'); Pattern = '(?m)^\s*[0-9]+\.[0-9]+' }
 }
 
 $PythonTools = @{
-    sqlmap = @{ Repository = 'sqlmapproject/sqlmap'; Branch = 'master'; Script = 'sqlmap.py'; Arguments = @('--version'); Pattern = '(?i)sqlmap' }
+    sqlmap = @{ Repository = 'sqlmapproject/sqlmap'; Branch = 'master'; Script = 'sqlmap.py'; Arguments = @('--version'); Pattern = '(?m)^\s*[0-9]+\.[0-9]+' }
     brutepyweb = @{ Bundled = 'recon_modules\brutepyweb\webbruterv1.py'; Arguments = @('-h'); Pattern = '(?i)password-file' }
 }
 
@@ -90,7 +91,7 @@ function Test-ToolExecutable {
         # Stop, so relax it only for this non-mutating health check.
         $ErrorActionPreference = 'Continue'
         $output = (& $Path @($check.Arguments) 2>&1 | Out-String)
-        return $output -match $check.Pattern
+        return $LASTEXITCODE -eq 0 -and $output -match $check.Pattern
     }
     catch {
         return $false
@@ -434,6 +435,12 @@ if (-not (Test-Path -LiteralPath $DefinitionsPath -PathType Leaf)) {
 }
 $catalog = Get-Content -LiteralPath $DefinitionsPath -Raw | ConvertFrom-Json
 $requiredModules = @($catalog.modules)
+if ($OnlyTools) {
+    $selectedTools = @($OnlyTools -split ',')
+    $unknownTools = @($selectedTools | Where-Object { $_ -notin @($requiredModules.bin) })
+    if ($unknownTools) { throw "Unknown tools: $($unknownTools -join ', ')" }
+    $requiredModules = @($requiredModules | Where-Object { $_.bin -in $selectedTools })
+}
 $status = [ordered]@{}
 
 Write-Step 'Checking NullBound module executables'

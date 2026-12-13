@@ -211,6 +211,17 @@ class RunStore:
         return tuple(recovered)
 
     @staticmethod
+    def discard_artifacts(run_path: Path) -> None:
+        """Remove only this run's tool payloads, never its logs or manifest."""
+        run_root = run_path.resolve(strict=True)
+        artifact_root = run_root / "artifacts"
+        if artifact_root.is_symlink() or artifact_root.resolve() != artifact_root:
+            raise ExecutionError("refusing to delete redirected artifact directory")
+        if artifact_root.exists():
+            shutil.rmtree(artifact_root)
+            artifact_root.mkdir()
+
+    @staticmethod
     def collect_artifacts(run_path: Path) -> tuple[ArtifactRecord, ...]:
         artifact_root = run_path / "artifacts"
         records: list[ArtifactRecord] = []

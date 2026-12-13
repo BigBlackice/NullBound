@@ -48,8 +48,21 @@ class OperatorSettings:
     web_wordlist_directory: str
     password_wordlist_directory: str
     theme: str
+    max_concurrent_runs: int
+    preserve_incomplete_artifacts: bool
+    restore_project_tabs: bool
+    crt_overlay: bool
+    navigation_badges: bool
 
     def __post_init__(self) -> None:
+        if type(self.max_concurrent_runs) is not int or self.max_concurrent_runs < 1:
+            raise ValueError("maximum concurrent runs must be a positive integer")
+        for name in (
+            "preserve_incomplete_artifacts", "restore_project_tabs",
+            "crt_overlay", "navigation_badges",
+        ):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be true or false")
         if not isinstance(self.theme, str) or self.theme not in THEME_NAMES:
             raise ValueError("unknown appearance theme")
         protocol = str(self.proxy_protocol).strip().casefold()
