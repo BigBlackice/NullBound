@@ -4637,12 +4637,11 @@ class DashboardUI:
         with ui.element("section").classes("settings-group"):
             ui.label("THEME").classes("settings-group-title")
             with ui.element("div").classes("theme-picker"):
-                ui.select(
+                ui.radio(
                     THEME_NAMES,
                     value=self.settings_store.settings.theme,
-                    label="Color palette",
                     on_change=self.change_theme,
-                ).props("outlined options-dense").classes("config-control theme-select")
+                ).props('aria-label="Color palette"').classes("theme-list")
                 with ui.element("div").classes("theme-swatches").props('aria-hidden="true"'):
                     ui.element("span").classes("swatch void")
                     ui.element("span").classes("swatch structure")

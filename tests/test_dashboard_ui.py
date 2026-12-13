@@ -93,7 +93,26 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             for checkbox in checks.values():
                 self.assertTrue(checkbox._change_handlers)
             selectors = [element for element in elements if isinstance(element, ui.select)]
-            self.assertEqual(len(selectors), 1)  # Only the existing theme picker.
+            self.assertEqual(selectors, [])
+            themes = [element for element in elements if isinstance(element, ui.radio)]
+            self.assertEqual(len(themes), 1)
+            self.assertEqual(themes[0].options, {
+                "modern": "Modern", "silverhand": "Silverhand", "classic": "Classic Cyberpunk",
+            })
+            self.assertEqual(themes[0].value, "modern")
+            self.assertTrue(themes[0]._change_handlers)
+            with patch("app_gui.ui.run_javascript") as javascript:
+                themes[0].set_value("silverhand")
+            self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, "silverhand")
+            javascript.assert_called_once_with('document.documentElement.dataset.theme = "silverhand";')
+            for theme in ("classic", "modern"):
+                with patch("app_gui.ui.run_javascript"):
+                    themes[0].set_value(theme)
+                self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, theme)
+            with patch.object(settings, "update", side_effect=OSError("read-only")), patch("app_gui.ui.notify") as notify:
+                themes[0].set_value("silverhand")
+            self.assertEqual(themes[0].value, "modern")
+            notify.assert_called_once()
             host.delete()
 
 
@@ -737,6 +756,32 @@ class LayoutStylesTests(TestCase):
                     with self.subTest(theme=theme, role=role, background=background):
                         contrast = (luminance(rgb(tokens[role])) + .05) / (luminance(background) + .05)
                         self.assertGreaterEqual(contrast, 5)
+
+    def test_modern_has_neutral_surfaces_and_its_own_sans_serif_font(self) -> None:
+        modern = self.theme_tokens("modern")
+        self.assertEqual(modern["--void"], "#181a1b")
+        self.assertEqual(modern["--surface"], "#242729")
+        self.assertEqual(modern["--interactive"], "#63c7d4")
+        self.assertIn("system-ui", modern["--ui-font"])
+        self.assertIn("sans-serif", modern["--ui-font"])
+        for theme in ("silverhand", "classic"):
+            self.assertEqual(self.theme_tokens(theme)["--ui-font"], "var(--mono)")
+
+    def test_larger_ui_type_keeps_code_surfaces_monospace(self) -> None:
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        self.assertEqual(self.theme_tokens("modern")["--font-scale"], "1.15")
+        self.assertIn("font-size: max(10px, calc(9px * var(--font-scale)))", stylesheet)
+        body = re.search(r"\nbody\s*\{([^}]+)\}", stylesheet).group(1)
+        self.assertIn("font-family: var(--ui-font)", body)
+        for selector in ("console-log", "artifact-preview-content", "command-preview", "workflow-command-text"):
+            block = re.search(r"\." + selector + r"\s*\{([^}]+)\}", stylesheet).group(1)
+            self.assertIn("font-family: var(--mono)", block)
+
+    def test_compact_layout_leaves_room_for_larger_module_labels(self) -> None:
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        compact = stylesheet.split("@media (max-width: 1180px) {", 1)[1].split("/* Narrow layout:", 1)[0]
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", compact)
+        self.assertIn(".brand-mark { width: 28px; height: 28px; flex-basis: 28px; }", compact)
 
     def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")

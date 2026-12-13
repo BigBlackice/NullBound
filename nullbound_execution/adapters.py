@@ -516,7 +516,10 @@ class NucleiAdapter(ArtifactAdapter):
 
     def parse_version(self, lines: list[str]) -> str | None:
         for line in lines:
-            match = re.search(r"nuclei\s+version:?\s+(v?[^\s(]+)", line, re.IGNORECASE)
+            match = re.search(
+                r"\bnuclei\s+(?:engine\s+)?version:?\s+(v?[0-9][^\s(]*)",
+                line, re.IGNORECASE,
+            )
             if match:
                 return match.group(1)[:240]
         return None

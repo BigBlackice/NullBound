@@ -183,11 +183,21 @@ class AdapterTests(unittest.TestCase):
 
     def test_nuclei_version_parser_rejects_an_unrelated_executable(self) -> None:
         adapter = AdapterRegistry().get("nuclei")
-        self.assertEqual(
-            adapter.parse_version(["[INF] Current nuclei version: v3.4.10 (latest)"]),
-            "v3.4.10",
-        )
-        self.assertIsNone(adapter.parse_version(["unrelated tool 1.0"]))
+        for line, expected in (
+            ("[INF] Current nuclei version: v3.4.10 (latest)", "v3.4.10"),
+            ("[INF] Nuclei Engine Version: v3.11.1", "v3.11.1"),
+            ("[INF] Nuclei Engine Version: 3.11.1", "3.11.1"),
+            ("Nuclei version: v2.9.15", "v2.9.15"),
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(adapter.parse_version([line]), expected)
+        for line in (
+            "unrelated tool 1.0", "Public nuclei-templates version: v10.3.2",
+            "Nuclei Config Directory: /home/user/.config/nuclei",
+            "Nuclei version: unknown",
+        ):
+            with self.subTest(line=line):
+                self.assertIsNone(adapter.parse_version([line]))
 
     def test_subfinder_writes_source_attributed_jsonl_without_private_state(self) -> None:
         module = load_default_catalog().get("01")

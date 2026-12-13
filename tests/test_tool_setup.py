@@ -6,13 +6,14 @@ from pathlib import Path
 import shutil
 import shlex
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 import app_tool_setup as setup
-from nullbound_execution import ExecutionError, HttpxAdapter
+from nullbound_execution import AdapterRegistry, ExecutionError, HttpxAdapter, NucleiAdapter
 from recon_modules import load_default_catalog
 from nullbound_execution import RunRequest
 from nullbound_scope import ExecutionContext, TargetSelection
@@ -102,6 +103,27 @@ class StartupToolTests(unittest.TestCase):
 
 
 class ExecutableDetectionTests(unittest.TestCase):
+    def test_installed_nuclei_engine_banner_does_not_trigger_install_prompt(self):
+        class FixtureNucleiAdapter(NucleiAdapter):
+            def resolve_executable(self, request):
+                return sys.executable
+
+            def version_arguments(self):
+                return ("-c", "import sys; print('[INF] Nuclei Engine Version: v3.11.1', file=sys.stderr)")
+
+        module = load_default_catalog().get("08")
+        self.assertEqual(module.adapter, "nuclei")
+        with (
+            patch.object(setup, "AdapterRegistry", return_value=AdapterRegistry((FixtureNucleiAdapter(),))),
+            patch.object(setup, "load_default_catalog", return_value=SimpleNamespace(modules=(module,))),
+            patch.object(setup, "add_local_tools_to_path"),
+            patch("builtins.input") as prompt,
+            patch("builtins.print") as output,
+        ):
+            setup.check_startup_tools()
+        prompt.assert_not_called()
+        output.assert_called_with("All NullBound tools are available.", flush=True)
+
     def test_startup_checks_each_adapter_without_scan_targets(self):
         ready = SimpleNamespace(resolve_executable=Mock(return_value="tool"), identify=AsyncMock(return_value="1.0"), version_required=True)
         wrong = SimpleNamespace(resolve_executable=Mock(return_value="other"), identify=AsyncMock(return_value=None), version_required=True)
@@ -240,6 +262,23 @@ printf '# fixture\\n' > "$destination/sqlmap.py"
         self.assertIn("[SOURCE] gau", result.stdout)
         self.assertFalse(self.log.exists())
         self.assertFalse((self.root / ".nullbound-tools").exists())
+
+    def test_nuclei_engine_banner_is_ready_without_installing(self):
+        self.fixture("nuclei", '''
+printf '[INF] Nuclei Engine Version: v3.11.1\\n' >&2
+printf '[INF] Nuclei Config Directory: /home/user/.config/nuclei\\n' >&2
+''')
+        result = self.invoke("--check", "nuclei")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("[READY] nuclei", result.stdout)
+        self.assertFalse(self.log.exists())
+
+    def test_nuclei_templates_banner_is_not_accepted_as_engine(self):
+        self.fixture("nuclei", "printf 'Public nuclei-templates version: v10.3.2\\n'\n")
+        result = self.invoke("--check", "nuclei")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("[READY] nuclei", result.stdout)
+        self.assertIn("[SOURCE] nuclei", result.stdout)
 
     def test_package_install_then_gau_upstream_fallback(self):
         result = self.invoke("--install", "ffuf", "gau")

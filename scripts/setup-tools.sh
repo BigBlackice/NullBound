@@ -85,6 +85,7 @@ tool_available() {
         gau) flags=(--version); pattern='gau|v[0-9]+\.' ;;
         ffuf) flags=(-V); pattern='ffuf' ;;
         nmap) flags=(--version); pattern='nmap version' ;;
+        nuclei) flags=(-version -no-color); pattern='nuclei[[:space:]]+(engine[[:space:]]+)?version:?[[:space:]]+v?[0-9]' ;;
         sqlmap)
             flags=(--version); pattern='[0-9]+\.[0-9]+'
             if ! command -v sqlmap >/dev/null 2>&1; then

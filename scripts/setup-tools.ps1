@@ -44,7 +44,7 @@ $VersionChecks = @{
     gau   = @{ Arguments = @('--version'); Pattern = '(?i)(gau|v\d+\.)' }
     ffuf  = @{ Arguments = @('-V'); Pattern = '(?i)ffuf' }
     tlsx  = @{ Arguments = @('-version'); Pattern = '(?i)tlsx' }
-    nuclei = @{ Arguments = @('-version'); Pattern = '(?i)nuclei' }
+    nuclei = @{ Arguments = @('-version', '-no-color'); Pattern = '(?i)\bnuclei\s+(?:engine\s+)?version:?\s+v?[0-9]' }
     sqlmap = @{ Arguments = @('--version'); Pattern = '(?m)^\s*[0-9]+\.[0-9]+' }
 }
 

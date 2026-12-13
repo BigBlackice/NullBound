@@ -107,8 +107,12 @@ The persistent shell should include:
 - [x] Extract reusable design tokens and components after the direction is agreed.
 - [x] Keep theme tokens semantic and limited: near-black backgrounds, a structural
   accent for borders/separators, and an interactive accent for controls/text.
-- [x] Default to Modern dark with muted red and blue. Offer Silverhand
+- [x] Default to Modern dark with neutral charcoal, off-white, and teal. Offer Silverhand
   (blue and yellow) and the original Classic Cyberpunk palette in Appearance.
+- [x] Offer themes as a directly clickable list, with live switching and saved selection.
+- [x] Use a system sans-serif UI font for Modern while retaining monospace commands,
+  logs, and artifacts. Increase text sizes across themes with a shared scale and
+  a 10px minimum for small labels; retain the Silverhand and Classic UI fonts.
 - [x] Define empty, unavailable, running, failed, and completed states.
 - [x] Confirm keyboard navigation and readable contrast; never communicate status
   using color alone. Tab navigation works, and Escape releases writable fields or
