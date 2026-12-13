@@ -99,6 +99,8 @@ button { font-family: inherit; }
 
 /* Main application grid: navigation rail, top bar, workspace, inspector, and console. */
 .app-shell {
+  --navigation-width: 208px;
+  --launchpad-inspector-default: 350px;
   display: grid;
   grid-template-columns: 208px minmax(540px, 1fr) 310px;
   grid-template-rows: 86px minmax(0, 1fr) 158px;
@@ -111,6 +113,28 @@ button { font-family: inherit; }
 .app-shell.nyi-mode .inspector { display: none; }
 .app-shell.nyi-mode .console { grid-column: 2 / 4; }
 .app-shell.inspector-collapsed { grid-template-columns: 208px minmax(540px, 1fr) 36px; }
+.app-shell.launchpad-mode {
+  grid-template-columns: var(--navigation-width) minmax(300px, 1fr) min(var(--launchpad-inspector-width, var(--launchpad-inspector-default)), calc(100% - var(--navigation-width) - 300px));
+}
+.app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: var(--navigation-width) minmax(300px, 1fr) 36px; }
+.app-shell.launchpad-mode .workspace { container: launchpad-workspace / inline-size; }
+@container launchpad-workspace (max-width: 740px) { .module-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container launchpad-workspace (max-width: 540px) { .module-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container launchpad-workspace (max-width: 360px) { .module-grid { grid-template-columns: minmax(0, 1fr); } }
+.inspector-resize-handle { display: none; }
+.app-shell.launchpad-mode:not(.inspector-collapsed) .inspector-resize-handle {
+  display: block;
+  grid-column: 3;
+  grid-row: 2 / 4;
+  justify-self: start;
+  width: 8px;
+  margin-left: -1px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+}
+.inspector-resize-handle:hover, .inspector-resize-handle:focus-visible { background: color-mix(in srgb, var(--interactive) 30%, transparent); outline: none; }
+.resizing-inspector, .resizing-inspector * { cursor: col-resize !important; user-select: none !important; }
 .app-shell.evidence-mode { grid-template-columns: 208px minmax(500px, 1fr) 440px; }
 .app-shell.evidence-mode.inspector-collapsed { grid-template-columns: 208px minmax(540px, 1fr) 36px; }
 .app-shell.console-minimized { grid-template-rows: 86px minmax(0, 1fr) 35px; }
@@ -1058,8 +1082,8 @@ button { font-family: inherit; }
 }
 .settings-close:hover { background: color-mix(in srgb, var(--interactive) 12%, transparent); }
 .settings-close .q-icon { font-size: calc(19px * var(--font-scale)); }
-.settings-layout { min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); }
-.settings-nav { min-width: 0; padding: 18px 10px; border-right: 1px solid var(--line); }
+.settings-layout { min-height: 0; align-self: stretch; display: grid; grid-template-columns: 184px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+.settings-nav { min-width: 0; min-height: 0; overflow: auto; padding: 18px 10px; border-right: 1px solid var(--line); }
 .settings-nav-label { padding: 0 10px 10px; color: var(--faint); font-size: max(10px, calc(8px * var(--font-scale))); letter-spacing: .14em; }
 .settings-nav-item {
   width: 100%;
@@ -1078,7 +1102,11 @@ button { font-family: inherit; }
 }
 .settings-nav-item .q-icon { font-size: calc(17px * var(--font-scale)); }
 .settings-nav-item.active { color: var(--interactive); background: color-mix(in srgb, var(--interactive) 11%, transparent); }
-.settings-content { min-width: 0; overflow: auto; padding: 23px 28px 34px; }
+.settings-content { min-width: 0; min-height: 0; overflow: auto; padding: 23px 28px 34px; }
+.settings-nav, .settings-content { scrollbar-color: var(--interactive) var(--line); scrollbar-width: thin; }
+.settings-nav::-webkit-scrollbar, .settings-content::-webkit-scrollbar { width: 6px; height: 6px; }
+.settings-nav::-webkit-scrollbar-track, .settings-content::-webkit-scrollbar-track { background: var(--line); }
+.settings-nav::-webkit-scrollbar-thumb, .settings-content::-webkit-scrollbar-thumb { border-radius: 0; background: var(--interactive); }
 .settings-section-title { margin-top: 5px; font-size: calc(25px * var(--font-scale)); font-weight: 700; }
 .settings-section-copy { margin: 6px 0 22px; color: var(--muted); font-size: max(10px, calc(10px * var(--font-scale))); }
 .settings-group { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); }
@@ -1348,6 +1376,7 @@ button { font-family: inherit; }
 
 /* Compact desktop/tablet layout. */
 @media (max-width: 1180px) {
+  .app-shell { --navigation-width: 176px; --launchpad-inspector-default: 340px; }
   .brand { gap: 8px; padding-left: 0; padding-right: 0; }
   .brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
   .brand-title { font-size: calc(12px * var(--font-scale)); letter-spacing: .1em; }
@@ -1362,6 +1391,9 @@ button { font-family: inherit; }
 
 /* Narrow layout: icon-only rail and inspector-first module configuration. */
 @media (max-width: 880px) {
+  .app-shell.launchpad-mode,
+  .app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
+  .app-shell .inspector-resize-handle { display: none !important; }
   .app-shell,
   .app-shell.inspector-collapsed,
   .app-shell.evidence-mode,
@@ -1431,6 +1463,8 @@ button { font-family: inherit; }
 
 /* Small-phone rail sizing. */
 @media (max-width: 620px) {
+  .app-shell.launchpad-mode,
+  .app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: 58px minmax(0, 1fr); }
   .app-shell,
   .app-shell.inspector-collapsed,
   .app-shell.evidence-mode,

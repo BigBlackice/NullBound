@@ -8,7 +8,7 @@ import re
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
 from nullbound_evidence import FindingState
@@ -19,6 +19,46 @@ from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target
 
 
 class RuntimeSettingsTests(IsolatedAsyncioTestCase):
+    async def test_single_tool_inspector_has_only_additional_arguments_and_updates_preview_in_place(self) -> None:
+        from nicegui import ui
+        from nicegui.client import Client
+        from nicegui.page import page
+
+        with TemporaryDirectory() as root:
+            dashboard = DashboardUI(
+                settings_store=OperatorSettingsStore(Path(root) / "settings.json"),
+                project_store=ProjectStore(Path(root) / "projects"),
+                execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
+            )
+            dashboard.direct_targets["04"] = "https://example.com/"
+            with Client(page("/")), ui.column() as host:
+                dashboard.inspector = host
+                dashboard.render_inspector()
+            labels = [element.text for element in host.descendants() if isinstance(element, ui.label)]
+            self.assertIn("ADDITIONAL ARGUMENTS", labels)
+            self.assertNotIn("RUN OPTIONS", labels)
+            self.assertNotIn("MODULE OPTIONS", labels)
+            fields = [element for element in host.descendants() if isinstance(element, ui.textarea)]
+            extra = next(element for element in fields if element.value == "")
+            previous_id = extra.id
+            extra.set_value('-H "X-Test: literal value"')
+            self.assertEqual(extra.id, previous_id)
+            self.assertIn(extra, list(host.descendants()))
+            preview = [element.text for element in dashboard.command_preview_host.descendants() if isinstance(element, ui.label)]
+            self.assertTrue(any("X-Test: literal value" in text for text in preview))
+            self.assertIn("01 / DIRECT", [element.text for element in host.descendants() if isinstance(element, ui.label)])
+            with (
+                patch.object(dashboard.execution_manager, "start", new_callable=AsyncMock) as start,
+                patch.object(dashboard, "_activate_run"),
+                patch("app_gui.ui.notify"),
+            ):
+                start.return_value = SimpleNamespace(id="RUN-FIXTURE")
+                await dashboard.launch_selected_module()
+                self.assertEqual(start.call_args.args[0].additional_arguments, ("-H", "X-Test: literal value"))
+            extra.set_value('--output=elsewhere.jsonl')
+            self.assertTrue(any("managed by NullBound" in element.text for element in dashboard.command_preview_host.descendants() if isinstance(element, ui.label)))
+            host.delete()
+
     async def test_runtime_changes_persist_and_apply_without_restart(self) -> None:
         with TemporaryDirectory() as root:
             dashboard = DashboardUI.__new__(DashboardUI)
@@ -725,6 +765,18 @@ class ConsoleTailTests(TestCase):
 
 
 class LayoutStylesTests(TestCase):
+    def test_settings_overflow_stays_inside_scrollable_content_and_navigation(self) -> None:
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        layout = re.search(r"\.settings-layout\s*\{([^}]+)\}", stylesheet).group(1)
+        self.assertIn("grid-template-rows: minmax(0, 1fr)", layout)
+        self.assertIn("align-self: stretch", layout)
+        self.assertIn("overflow: hidden", layout)
+        for selector in ("settings-content", "settings-nav"):
+            block = re.search(r"\." + selector + r"\s*\{([^}]+)\}", stylesheet).group(1)
+            self.assertIn("min-height: 0", block)
+            self.assertIn("overflow: auto", block)
+        self.assertIn(".settings-nav, .settings-content { scrollbar-color: var(--interactive) var(--line); scrollbar-width: thin; }", stylesheet)
+
     @staticmethod
     def theme_tokens(theme):
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
@@ -782,6 +834,14 @@ class LayoutStylesTests(TestCase):
         compact = stylesheet.split("@media (max-width: 1180px) {", 1)[1].split("/* Narrow layout:", 1)[0]
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", compact)
         self.assertIn(".brand-mark { width: 28px; height: 28px; flex-basis: 28px; }", compact)
+
+    def test_launchpad_inspector_is_wider_resizable_and_bounded(self) -> None:
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        self.assertIn("--launchpad-inspector-default: 350px", stylesheet)
+        self.assertIn("--launchpad-inspector-default: 340px", stylesheet)
+        self.assertIn("cursor: col-resize", stylesheet)
+        self.assertIn(".app-shell .inspector-resize-handle { display: none !important; }", stylesheet)
+        self.assertIn("container: launchpad-workspace / inline-size", stylesheet)
 
     def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")

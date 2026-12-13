@@ -25,6 +25,7 @@ from nullbound_execution import (
     ExecutionManager, ProxyConfig, RunEvent, RunManifest, RunRequest, ToolHealth,
     discover_ffuf_wordlists, discover_password_wordlists,
 )
+from nullbound_execution.arguments import parse_additional_arguments
 from nullbound_projects import Project, ProjectStore, ProjectValidationError, ProjectWorkspace
 from nullbound_projects.picker import LocalDirectoryPicker
 from nullbound_scope import (
@@ -208,6 +209,7 @@ class DashboardUI:
             if module.adapter == "brutepyweb" and "password_file" in self.module_config_values[module.id]:
                 self.module_config_values[module.id]["password_file"] = default_password_wordlist
         self.selected_target_sets: dict[str, str] = {}
+        self.additional_arguments = {module.id: "" for module in modules}
         self.selected_discovery_scope_ids: tuple[str, ...] = ()
         self.selected_discovery_profile_id = "standard"
         self.web_discovery_timeout = ""
@@ -797,6 +799,7 @@ class DashboardUI:
         )
         self._client.on_delete(self.dispose)
         ui.add_css(STYLESHEET.read_text(encoding="utf-8"))
+        ui.add_body_html("<script>" + Path(__file__).with_suffix(".js").read_text(encoding="utf-8") + "</script>")
         ui.add_head_html(ESCAPE_KEY_BEHAVIOR)
         ui.add_head_html(
             "<script>document.documentElement.dataset.theme = "
@@ -813,11 +816,15 @@ class DashboardUI:
         )
         ui.dark_mode(True)
 
-        with ui.element("div").classes("app-shell") as self.shell:
+        with ui.element("div").classes("app-shell launchpad-mode") as self.shell:
             self.rail = ui.element("aside").classes("rail")
             self.topbar = ui.element("header").classes("topbar")
             self.workspace = ui.element("main").classes("workspace")
             self.inspector = ui.element("aside").classes("inspector")
+            ui.element("div").classes("inspector-resize-handle").props(
+                'role=separator tabindex=0 aria-orientation=vertical aria-label="Resize module configuration" '
+                'aria-valuemin=300 aria-valuemax=800 aria-valuenow=350'
+            )
             self.console = ui.element("section").classes("console")
 
         self.render_rail()
@@ -839,6 +846,10 @@ class DashboardUI:
         if view_id != self.active_view:
             self.search_query = ""
         self.active_view = view_id
+        self.shell.classes(
+            add="launchpad-mode" if view_id == "launchpad" else "",
+            remove="launchpad-mode" if view_id != "launchpad" else "",
+        )
         if view_id in FUNCTIONAL_VIEWS:
             self.shell.classes(remove="nyi-mode")
         else:
@@ -1319,6 +1330,7 @@ class DashboardUI:
 
     def set_direct_target(self, module_id: str, event: events.ValueChangeEventArguments) -> None:
         self.direct_targets[module_id] = str(event.value or "")
+        self.refresh_single_tool_command_preview()
 
     def set_profile(self, module_id: str, event: events.ValueChangeEventArguments) -> None:
         self.selected_profiles[module_id] = str(event.value)
@@ -1326,6 +1338,54 @@ class DashboardUI:
 
     def set_target_set(self, module_id: str, event: events.ValueChangeEventArguments) -> None:
         self.selected_target_sets[module_id] = str(event.value)
+        self.refresh_single_tool_command_preview()
+
+    def set_additional_arguments(self, module_id: str, event: events.ValueChangeEventArguments) -> None:
+        self.additional_arguments[module_id] = str(event.value or "")
+        self.refresh_single_tool_command_preview()
+
+    def refresh_single_tool_command_preview(self) -> None:
+        host = getattr(self, "command_preview_host", None)
+        if (
+            host is None or self.active_view != "launchpad"
+            or self.selected_module_id in {WEB_DISCOVERY_ID, WEB_ENUMERATION_ID}
+        ):
+            return
+        host.clear()
+        target_count = 0
+        with host:
+            try:
+                module = self.selected_module
+                selection = self._target_selection(module)
+                target_count = len(selection.targets)
+                project = self.active_project
+                request = RunRequest(
+                    module, self._selected_profile(module),
+                    ExecutionContext(
+                        selection=selection,
+                        project_id=project.id if project else None,
+                        project_name=project.name if project else None,
+                        scope_enforced=self.scope_enforced,
+                    ),
+                    options=tuple(
+                        (field.id, self.module_config_values[module.id].get(field.id, ""))
+                        for field in module.config_fields
+                    ),
+                    proxy=self.proxy_config(),
+                    additional_arguments=parse_additional_arguments(self.additional_arguments.get(module.id, "")),
+                )
+                adapter = self.execution_manager.adapters.get(module.adapter)
+                try:
+                    executable = adapter.resolve_executable(request)
+                except ExecutionError:
+                    executable = module.path
+                command = self.execution_manager.preview_command(request, executable)
+                ui.label(shlex.join(command.argv)).classes("command-argument")
+            except (ExecutionError, ScopeValidationError, KeyError, ValueError) as error:
+                ui.label(str(error)).classes("field-help")
+        count_label = getattr(self, "command_target_count", None)
+        if count_label is not None:
+            count_label.set_text(f"{target_count:02d} / {self.target_modes[self.selected_module_id].upper()}")
 
     def set_module_config(
         self,
@@ -1583,6 +1643,7 @@ class DashboardUI:
                 options=options,
                 timeout_seconds=timeout_seconds,
                 proxy=self.proxy_config(),
+                additional_arguments=parse_additional_arguments(self.additional_arguments.get(module.id, "")),
             )
             run = await self.execution_manager.start(request, project.path if project else None)
         except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
@@ -3264,6 +3325,8 @@ class DashboardUI:
                 ).classes("panel-title")
 
     def render_inspector(self) -> None:
+        self.command_preview_host = None
+        self.command_target_count = None
         self.inspector.clear()
         if self.active_view == "findings":
             with self.inspector:
@@ -3439,51 +3502,23 @@ class DashboardUI:
                     ).props("flat dense no-caps").classes("text-action")
 
                 with ui.element("div").classes("field"):
-                    ui.label("RUN OPTIONS").classes("field-label")
-                    for label, value in profile.options:
-                        with ui.element("div").classes("check-row"):
-                            ui.label(label).classes("check-name")
-                            ui.label(value).classes("check-value")
-
-                if module.config_fields:
-                    with ui.element("div").classes("field"):
-                        ui.label("MODULE OPTIONS").classes("field-label")
-                        for config_field in module.config_fields:
-                            ui.label(config_field.label).classes("field-label")
-                            value = self.module_config_values[module.id].get(config_field.id, "")
-                            if module.adapter == "ffuf" and config_field.id == "wordlist" and not value:
-                                self._reset_ffuf_wordlist_defaults()
-                                value = self.module_config_values[module.id][config_field.id]
-                            if module.adapter == "brutepyweb" and config_field.id == "password_file" and not value:
-                                self._reset_password_wordlist_defaults()
-                                value = self.module_config_values[module.id][config_field.id]
-                            on_change = partial(
-                                self.set_module_config, module.id, config_field.id
-                            )
-                            if module.adapter == "ffuf" and config_field.id == "wordlist":
-                                ui.select(
-                                    self.ffuf_wordlist_options(value),
-                                    value=value or None,
-                                    on_change=on_change,
-                                    with_input=True,
-                                    new_value_mode="add-unique",
-                                    clearable=True,
-                                ).props("dense outlined options-dense").classes("config-control")
-                            elif module.adapter == "brutepyweb" and config_field.id == "password_file":
-                                ui.select(
-                                    self.password_wordlist_options(value),
-                                    value=value or None,
-                                    on_change=on_change,
-                                    with_input=True,
-                                    new_value_mode="add-unique",
-                                    clearable=True,
-                                ).props("dense outlined options-dense").classes("config-control")
-                            else:
-                                ui.input(
-                                    value=value,
-                                    placeholder=config_field.placeholder,
-                                    on_change=on_change,
-                                ).props("dense outlined clearable").classes("config-control")
+                    ui.label("ADDITIONAL ARGUMENTS").classes("field-label")
+                    placeholder = {
+                        "ffuf": '-w "/path/to/wordlist" -recursion-depth 2',
+                        "brutepyweb": '-p "/path/to/passwords" --username user',
+                        "nmap": "--top-ports 100",
+                        "subfinder": "-all",
+                        "dnsx": "-a -resp",
+                        "gau": "--providers wayback",
+                        "tlsx": "-san -cn",
+                        "nuclei": "-severity high,critical",
+                        "sqlmap": "-p id",
+                    }.get(module.adapter, 'e.g. -H "X-Test: value"')
+                    ui.textarea(
+                        value=self.additional_arguments.get(module.id, ""),
+                        placeholder=placeholder,
+                        on_change=partial(self.set_additional_arguments, module.id),
+                    ).props("dense outlined autogrow debounce=200").classes("config-control")
 
                 if module.adapter in {"sqlmap", "brutepyweb"}:
                     with ui.element("div").classes("field"):
@@ -3505,41 +3540,12 @@ class DashboardUI:
 
                 with ui.element("div").classes("field"):
                     ui.label("COMMAND PREVIEW").classes("field-label")
-                    with ui.element("div").classes("command-preview"):
-                        try:
-                            selection = self._target_selection(module)
-                            project = self.active_project
-                            request = RunRequest(
-                                module=module, profile=profile,
-                                context=ExecutionContext(
-                                    selection=selection,
-                                    project_id=project.id if project else None,
-                                    project_name=project.name if project else None,
-                                    scope_enforced=self.scope_enforced,
-                                ),
-                                options=tuple(
-                                    (field.id, self.module_config_values[module.id].get(field.id, ""))
-                                    for field in module.config_fields
-                                ),
-                                proxy=self.proxy_config(),
-                            )
-                            adapter = self.execution_manager.adapters.get(module.adapter)
-                            executable = adapter.resolve_executable(request)
-                            command = self.execution_manager.preview_command(request, executable)
-                            ui.label(command.executable).classes("command-tool")
-                            for argument in command.arguments:
-                                ui.label(f" {shlex.quote(argument)}").classes("command-argument")
-                        except (ExecutionError, ScopeValidationError, KeyError):
-                            ui.label(module.path).classes("command-tool")
-                            for token_type, text in profile.command:
-                                if token_type != "tool":
-                                    ui.label(text).classes(f"command-{token_type}")
+                    self.command_preview_host = ui.element("div").classes("command-preview")
 
                 with ui.element("div").classes("run-context"):
                     ui.label("TARGET COUNT")
-                    ui.label("01 / DIRECT" if target_mode == "direct" else "24 / PROJECT").classes(
-                        "run-context-value"
-                    )
+                    self.command_target_count = ui.label("").classes("run-context-value")
+                self.refresh_single_tool_command_preview()
 
                 ui.button(
                     "LAUNCH",

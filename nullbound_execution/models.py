@@ -80,6 +80,7 @@ class RunRequest:
     options: tuple[tuple[str, str], ...] = ()
     timeout_seconds: int | None = None
     proxy: ProxyConfig | None = None
+    additional_arguments: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

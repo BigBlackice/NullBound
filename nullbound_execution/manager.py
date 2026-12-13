@@ -14,6 +14,7 @@ import re
 from typing import Callable, Mapping
 
 from .adapters import AdapterRegistry, ToolAdapter
+from .arguments import append_additional_arguments, prepare_request
 from .models import (
     ArtifactRecord,
     CommandSpec,
@@ -90,6 +91,7 @@ class ExecutionManager:
                 self._capacity_changed.notify_all()
 
     async def start(self, request: RunRequest, project_path: Path | None = None) -> RunManifest:
+        request = prepare_request(request)
         adapter = self.adapters.get(request.module.adapter)
         adapter.validate_proxy(request)
         executable = adapter.resolve_executable(request)
@@ -103,6 +105,7 @@ class ExecutionManager:
         command = adapter.route_proxy(
             request, adapter.build_command(request, run_path, executable)
         )
+        command = append_additional_arguments(request, command)
         manifest = self.store.create(run_id, run_path, request, command, version)
         manifest = self.store.save(manifest.evolve(
             preserve_incomplete_artifacts=self.preserve_incomplete_artifacts,
@@ -197,12 +200,13 @@ class ExecutionManager:
     def preview_command(
         self, request: RunRequest, executable: str | None = None
     ) -> CommandSpec:
+        request = prepare_request(request)
         adapter = self.adapters.get(request.module.adapter)
         adapter.validate_proxy(request)
         command = adapter.preview_command(
             request, executable or adapter.resolve_executable(request)
         )
-        return adapter.route_proxy(request, command)
+        return append_additional_arguments(request, adapter.route_proxy(request, command))
 
     def recover_incomplete(self, project_paths: tuple[Path, ...] = ()) -> tuple[RunManifest, ...]:
         """Fail stale persisted runs without touching processes owned by this manager."""

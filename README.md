@@ -51,6 +51,8 @@ At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. 
 - Add exact targets, wildcards, or regex rules in **Scope**. Scope is advisory by default. Enable enforcement to block explicitly denied targets.
 - Configure proxies, wordlist folders, and the color palette in **Settings**.
 
+Drag the left edge of Launchpad's configuration panel to resize it. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
+
 Settings also controls concurrent runs, startup tab restoration, scanlines, and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
 
 Projects are stored under `~/.nullbound/projects/` by default. To back up a project, close NullBound and copy the whole project directory. Credential findings can contain plaintext passwords in saved logs and evidence. Keep the app on localhost or a trusted network because it has no authentication.

@@ -95,6 +95,11 @@ The persistent shell should include:
 - [x] Constrain the application shell to the viewport so an overflowing contextual
   right rail scrolls independently to the bottom without stretching the navigation
   rail, workspace, or run console.
+- [x] Make Launchpad's configuration rail about 13% wider by default, with a
+  client-side draggable/keyboard-accessible left edge and responsive card layout.
+  Replace Run Options and per-field Module Options with one Additional Arguments
+  input for single-tool launchers. Keep live command previews, typed validation,
+  artifact capture, scope/proxy controls, and credential evidence provenance.
 - [x] Preserve the labeled navigation rail until the icon-only narrow breakpoint.
 - [x] Move modules and scan profiles into a validated, data-driven catalog with
   automatic numeric ID allocation and a default-icon fallback.
