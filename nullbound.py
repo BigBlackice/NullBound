@@ -72,7 +72,13 @@ def run(argv: list[str] | None = None) -> None:
         if ":" in host:
             host = f"[{host}]"
         url = f"http://{host}:{config.port}"
-        app.on_startup(lambda: print(f"NullBound ready at {url}", flush=True))
+        bind_host = config.host.strip("[]")
+        if ":" in bind_host:
+            bind_host = f"[{bind_host}]"
+        app.on_startup(lambda: print(
+            f"NullBound listening on {bind_host}:{config.port}\nBrowser URL: {url}",
+            flush=True,
+        ))
 
     ui.run(
         root=partial(

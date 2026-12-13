@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from nicegui import app, ui
 
@@ -30,7 +31,7 @@ class AppConfigTests(unittest.TestCase):
             patch("nullbound.Path.is_file", return_value=True),
             patch("sys.prefix", str(Path(__file__).parent)),
             patch("sys.executable", str(Path(__file__).parent / "python")),
-            patch("sys.argv", ["nullbound.py", "--native", "--port", "9090"]),
+            patch("sys.argv", ["nullbound.py", "--native", "--host", "0.0.0.0", "--port", "9090"]),
             patch("nullbound.os.execv", side_effect=SystemExit) as execute,
             patch("nullbound.subprocess.call", return_value=7) as call,
         ):
@@ -39,7 +40,7 @@ class AppConfigTests(unittest.TestCase):
 
         command = call.call_args.args[0] if sys.platform == "win32" else execute.call_args.args[1]
         self.assertIn(".venv", command[0])
-        self.assertEqual(command[2:], ["--native", "--port", "9090"])
+        self.assertEqual(command[2:], ["--native", "--host", "0.0.0.0", "--port", "9090"])
 
     def test_launcher_uses_current_python_when_no_project_environment_exists(self) -> None:
         with (
@@ -79,7 +80,9 @@ class AppConfigTests(unittest.TestCase):
             browser_options = ui_run.call_args.kwargs
             on_startup.assert_called_once()
             on_startup.call_args.args[0]()
-            print_message.assert_called_with("NullBound ready at http://[::1]:9091", flush=True)
+            print_message.assert_called_with(
+                "NullBound listening on [::]:9091\nBrowser URL: http://[::1]:9091", flush=True,
+            )
 
         self.assertTrue(native_options["native"])
         self.assertIsNotNone(native_options["window_size"])
@@ -98,6 +101,43 @@ class AppConfigTests(unittest.TestCase):
     def test_ipv6_and_localhost_are_recognized_as_loopback(self) -> None:
         self.assertTrue(AppConfig(host="::1").is_loopback)
         self.assertTrue(AppConfig(host="localhost").is_loopback)
+
+    def test_host_and_port_survive_successful_or_failed_tool_installation(self) -> None:
+        for system in ("Linux", "Windows"):
+            for exit_code in (0, 1):
+                with (
+                    self.subTest(system=system, installer_exit=exit_code),
+                    patch("nullbound_execution.ExecutionManager"),
+                    patch("settings.app_settings.OperatorSettingsStore"),
+                    patch("nullbound_projects.ProjectStore"),
+                    patch("nullbound_projects.ProjectWorkspace"),
+                    patch("app_tool_setup.add_local_tools_to_path"),
+                    patch("app_tool_setup.missing_tools", new_callable=AsyncMock) as missing,
+                    patch("app_tool_setup.platform.system", return_value=system),
+                    patch("app_tool_setup.sys.stdin", SimpleNamespace(isatty=lambda: True)),
+                    patch("app_tool_setup.shutil.which", return_value="installer-shell"),
+                    patch("app_tool_setup.subprocess.run") as installer,
+                    patch("builtins.input", return_value="y"),
+                    patch("builtins.print") as output,
+                    patch.object(app, "on_startup") as on_startup,
+                    patch.object(ui, "run") as ui_run,
+                    patch("sys.argv", ["nullbound.py", "--host", "0.0.0.0", "--port", "9092"]),
+                ):
+                    missing.side_effect = [("gau",), () if exit_code == 0 else ("gau",)]
+                    installer.side_effect = (
+                        [SimpleNamespace(returncode=0, stdout="[SOURCE] gau\n")]
+                        if system == "Linux" else []
+                    ) + [SimpleNamespace(returncode=exit_code)]
+                    run()
+                    self.assertEqual(ui_run.call_args.kwargs["host"], "0.0.0.0")
+                    self.assertEqual(ui_run.call_args.kwargs["port"], 9092)
+                    self.assertFalse(ui_run.call_args.kwargs["reload"])
+                    self.assertEqual(missing.await_count, 2)
+                    on_startup.call_args.args[0]()
+                    output.assert_called_with(
+                        "NullBound listening on 0.0.0.0:9092\nBrowser URL: http://127.0.0.1:9092",
+                        flush=True,
+                    )
 
     def test_invalid_direct_values_are_rejected(self) -> None:
         for config in (

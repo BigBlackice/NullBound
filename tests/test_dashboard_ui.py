@@ -706,6 +706,59 @@ class ConsoleTailTests(TestCase):
 
 
 class LayoutStylesTests(TestCase):
+    @staticmethod
+    def theme_tokens(theme):
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        tokens = {}
+        selectors = [":root"]
+        if theme != "classic":
+            selectors.append(':root:not([data-theme="classic"])')
+        if theme == "silverhand":
+            selectors.append(':root[data-theme="silverhand"]')
+        for selector in selectors:
+            block = re.search(re.escape(selector) + r"\s*\{([^}]+)\}", stylesheet)
+            tokens.update(re.findall(r"(--[\w-]+):\s*([^;]+);", block.group(1)))
+        return tokens
+
+    def test_soft_theme_text_contrast_on_plain_and_tinted_cards(self) -> None:
+        def rgb(value):
+            return tuple(int(value[index:index + 2], 16) / 255 for index in (1, 3, 5))
+
+        def luminance(color):
+            linear = tuple(value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4 for value in color)
+            return sum(value * weight for value, weight in zip(linear, (.2126, .7152, .0722)))
+
+        for theme in ("modern", "silverhand"):
+            tokens = self.theme_tokens(theme)
+            surface, accent = rgb(tokens["--surface"]), rgb(tokens["--structure"])
+            task_surface = tuple(.94 * base + .06 * tint for base, tint in zip(surface, accent))
+            for role in ("--text", "--muted", "--faint", "--structure", "--interactive"):
+                for background in (surface, task_surface):
+                    with self.subTest(theme=theme, role=role, background=background):
+                        contrast = (luminance(rgb(tokens[role])) + .05) / (luminance(background) + .05)
+                        self.assertGreaterEqual(contrast, 5)
+
+    def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        inner = re.search(r"\.module-card::before\s*\{([^}]+)\}", stylesheet).group(1)
+        self.assertIn("inset: var(--card-frame-width)", inner)
+        self.assertEqual(inner.count("var(--card-inner-cut)"), 4)
+        for theme in ("modern", "silverhand"):
+            tokens = self.theme_tokens(theme)
+            self.assertEqual(tokens["--card-frame-width"], "2px")
+            self.assertEqual(tokens["--card-inner-cut"], "calc(11px - var(--card-frame-width) * .585786)")
+            thickness = (2 * 2 + (11 - 2 * .585786) - 11) / (2 ** .5)
+            self.assertAlmostEqual(thickness, 2, places=5)
+
+    def test_classic_palette_and_card_geometry_remain_unchanged(self) -> None:
+        tokens = self.theme_tokens("classic")
+        for name, value in {
+            "--void": "#040609", "--surface": "#040609",
+            "--structure": "#ff234f", "--interactive": "#22cfff",
+            "--card-frame-width": "3px", "--card-inner-cut": "9px",
+        }.items():
+            self.assertEqual(tokens[name], value)
+
     def test_multi_step_modules_are_visually_separated_from_single_tools(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
         separator = re.search(

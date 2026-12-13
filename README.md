@@ -35,6 +35,7 @@ python3 ./nullbound.py --host 0.0.0.0 --port 8081
 ```
 
 Non-localhost access exposes an unauthenticated interface with filesystem access and tool execution. Use only on a trusted network.
+Startup prints the listening address separately from the browser URL. With `--host 0.0.0.0`, the browser URL uses localhost; connect from another computer using the server's LAN IP instead.
 
 ## Tools
 

@@ -16,6 +16,7 @@
   --severity-info: #62cf91;
   --card-frame: var(--structure);
   --card-frame-width: 3px;
+  --card-inner-cut: 9px;
   --scanline-opacity: .42;
   --control-surface: #1d1d1d;
   --control-page: #121212;
@@ -25,15 +26,17 @@
 /* The softer themes share the same surface hierarchy and severity colors. */
 :root:not([data-theme="classic"]) {
   --void: #171b22;
-  --surface: #21262f;
-  --structure: #c1828b;
-  --interactive: #83aec8;
-  --text: #d3dae3;
-  --muted: #a4afbd;
-  --faint: #919eae;
-  --line: color-mix(in srgb, var(--structure) 26%, transparent);
-  --card-frame: color-mix(in srgb, var(--structure) 48%, var(--surface));
-  --card-frame-width: 1px;
+  --surface: #252c37;
+  --structure: #da98a2;
+  --interactive: #a0c7e0;
+  --text: #e3e9f1;
+  --muted: #b7c3d1;
+  --faint: #a3b2c4;
+  --line: color-mix(in srgb, var(--structure) 38%, transparent);
+  --card-frame: color-mix(in srgb, var(--structure) 70%, var(--surface));
+  --card-frame-width: 2px;
+  /* Parallel 45-degree cuts need an offset of (sqrt(2) - 2) times the inset. */
+  --card-inner-cut: calc(11px - var(--card-frame-width) * .585786);
   --scanline-opacity: .10;
   --control-surface: var(--surface);
   --control-page: var(--void);
@@ -46,9 +49,9 @@
 
 :root[data-theme="silverhand"] {
   --void: #15181e;
-  --surface: #1c2432;
-  --structure: #7b91bb;
-  --interactive: #b7a56e;
+  --surface: #202b3b;
+  --structure: #99b2dc;
+  --interactive: #d7c182;
 }
 
 /* Global reset, viewport containment, typography, and CRT scanline overlay. */
@@ -374,7 +377,7 @@ button { font-family: inherit; }
   inset: var(--card-frame-width);
   z-index: 0;
   background: var(--surface);
-  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+  clip-path: polygon(0 0, calc(100% - var(--card-inner-cut)) 0, 100% var(--card-inner-cut), 100% 100%, var(--card-inner-cut) 100%, 0 calc(100% - var(--card-inner-cut)));
 }
 .module-card > * { position: relative; z-index: 1; }
 .module-card.selected { background: var(--interactive); }
