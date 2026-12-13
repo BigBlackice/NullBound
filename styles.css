@@ -14,7 +14,41 @@
   --severity-medium: #e8c547;
   --severity-low: var(--interactive);
   --severity-info: #62cf91;
+  --card-frame: var(--structure);
+  --card-frame-width: 3px;
+  --scanline-opacity: .42;
+  --control-surface: #1d1d1d;
+  --control-page: #121212;
   --mono: Consolas, "Lucida Console", "Cascadia Mono", monospace;
+}
+
+/* The softer themes share the same surface hierarchy and severity colors. */
+:root:not([data-theme="classic"]) {
+  --void: #171b22;
+  --surface: #21262f;
+  --structure: #c1828b;
+  --interactive: #83aec8;
+  --text: #d3dae3;
+  --muted: #a4afbd;
+  --faint: #919eae;
+  --line: color-mix(in srgb, var(--structure) 26%, transparent);
+  --card-frame: color-mix(in srgb, var(--structure) 48%, var(--surface));
+  --card-frame-width: 1px;
+  --scanline-opacity: .10;
+  --control-surface: var(--surface);
+  --control-page: var(--void);
+  --severity-critical: #e48a95;
+  --severity-high: #d9a080;
+  --severity-medium: #d0bb78;
+  --severity-low: #86b8d5;
+  --severity-info: #8dbfa9;
+}
+
+:root[data-theme="silverhand"] {
+  --void: #15181e;
+  --surface: #1c2432;
+  --structure: #7b91bb;
+  --interactive: #b7a56e;
 }
 
 /* Global reset, viewport containment, typography, and CRT scanline overlay. */
@@ -39,7 +73,7 @@ body::after {
   z-index: 1000;
   pointer-events: none;
   background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(0, 0, 0, .10) 4px);
-  opacity: .42;
+  opacity: var(--scanline-opacity);
 }
 button { font-family: inherit; }
 .nicegui-content {
@@ -327,7 +361,7 @@ button { font-family: inherit; }
   padding: 12px;
   border: 0;
   color: inherit;
-  background: var(--structure);
+  background: var(--card-frame);
   text-align: left;
   cursor: pointer;
   clip-path: polygon(0 0, calc(100% - 11px) 0, 100% 11px, 100% 100%, 11px 100%, 0 calc(100% - 11px));
@@ -335,14 +369,13 @@ button { font-family: inherit; }
 .module-card::before {
   content: "";
   position: absolute;
-  inset: 3px;
+  inset: var(--card-frame-width);
   z-index: 0;
   background: var(--surface);
   clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
 }
 .module-card > * { position: relative; z-index: 1; }
 .module-card.selected { background: var(--interactive); }
-.task-module-card { background: var(--structure); }
 .task-module-card.selected { background: var(--interactive); }
 .task-module-card::before { background: color-mix(in srgb, var(--surface) 94%, var(--structure)); }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; min-width: 0; }
@@ -1172,8 +1205,10 @@ button { font-family: inherit; }
 .profile-name { min-width: 0; flex: 1; }
 .profile-add { width: 100%; color: var(--interactive); cursor: pointer; }
 .editor-actions { justify-content: flex-end; }
-.theme-option { display: flex; align-items: center; gap: 14px; margin-top: 12px; padding: 13px; border: 1px solid var(--interactive); color: var(--interactive); }
-.theme-option > div:nth-child(2) { flex: 1; }
+.theme-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+.theme-select { flex: 1 1 12rem; }
+.theme-select.q-field--labeled .q-field__control { min-height: 52px !important; height: 52px; }
+.theme-select .q-field__label { color: var(--muted); font-size: 11px; }
 .theme-swatches { display: flex; gap: 3px; }
 .swatch { width: 20px; height: 28px; border: 1px solid var(--line); }
 .swatch.void { background: var(--void); }

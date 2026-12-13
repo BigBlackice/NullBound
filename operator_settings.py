@@ -13,6 +13,12 @@ from uuid import uuid4
 SETTINGS_SCHEMA_VERSION: Final = 1
 DEFAULT_WEB_WORDLIST_DIRECTORY: Final = "wordlists/web-content"
 DEFAULT_PASSWORD_WORDLIST_DIRECTORY: Final = "wordlists/passwords"
+DEFAULT_THEME: Final = "modern"
+THEME_NAMES: Final = {
+    DEFAULT_THEME: "Modern",
+    "silverhand": "Silverhand",
+    "classic": "Classic Cyberpunk",
+}
 
 
 def default_settings_path(home: Path | None = None) -> Path:
@@ -41,8 +47,11 @@ class OperatorSettings:
     proxy_ca_certificate: str = ""
     web_wordlist_directory: str = DEFAULT_WEB_WORDLIST_DIRECTORY
     password_wordlist_directory: str = DEFAULT_PASSWORD_WORDLIST_DIRECTORY
+    theme: str = DEFAULT_THEME
 
     def __post_init__(self) -> None:
+        if not isinstance(self.theme, str) or self.theme not in THEME_NAMES:
+            raise ValueError("unknown appearance theme")
         protocol = str(self.proxy_protocol).strip().casefold()
         host = str(self.proxy_host).strip()
         if protocol not in {"http", "socks5"}:
@@ -77,6 +86,9 @@ class OperatorSettings:
         if not isinstance(data, dict) or data.get("schema_version") != SETTINGS_SCHEMA_VERSION:
             raise ValueError("unsupported operator settings")
         values = {key: data[key] for key in asdict(cls()).keys() if key in data}
+        theme = values.get("theme")
+        if not isinstance(theme, str) or theme not in THEME_NAMES:
+            values["theme"] = DEFAULT_THEME
         return cls(**values)
 
     def to_mapping(self) -> dict[str, object]:

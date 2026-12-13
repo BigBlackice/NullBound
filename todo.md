@@ -107,8 +107,8 @@ The persistent shell should include:
 - [x] Extract reusable design tokens and components after the direction is agreed.
 - [x] Keep theme tokens semantic and limited: near-black backgrounds, a structural
   accent for borders/separators, and an interactive accent for controls/text.
-- [x] Default theme: red structure on near-black surfaces with blue interactive
-  controls. Avoid per-component background shades and decorative color gradients.
+- [x] Default to Modern dark with muted red and blue. Offer Silverhand
+  (blue and yellow) and the original Classic Cyberpunk palette in Appearance.
 - [x] Define empty, unavailable, running, failed, and completed states.
 - [x] Confirm keyboard navigation and readable contrast; never communicate status
   using color alone. Tab navigation works, and Escape releases writable fields or
@@ -626,15 +626,15 @@ a clear need:
   migrations, and provenance.
 - [x] Document data retention, whole-project backup, session-run cleanup, and the
   absence of silent project evidence deletion.
-- [x] Document that scanner binaries are installed from upstream on operator
-  request and must not be redistributed from `.nullbound-tools` without a fresh
-  upstream license review.
+- [x] Document how operators install external tools and keep the local
+  `.nullbound-tools` directory out of release artifacts.
 
 ## Release-owner decision
 
-- [ ] Choose and add NullBound's own source-code license. The repository calls
-  itself FOSS but cannot grant reuse or redistribution rights until its owner makes
-  this legal choice; it must not be guessed by an implementation change.
+- [x] License NullBound under the [MIT License](LICENSE).
+- [x] Ship Brutepyweb as the sole bundled tool. Focus release setup on Linux
+  and Kali. Windows users install external tools themselves and expose their
+  executables on `PATH`.
 
 ## Post-release product decisions
 

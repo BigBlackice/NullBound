@@ -33,10 +33,11 @@ def _port_argument(value: str) -> int:
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Network settings validated before NiceGUI starts."""
+    """Startup settings validated before NiceGUI starts."""
 
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
+    native: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -62,8 +63,12 @@ class AppConfig:
             default=DEFAULT_PORT,
             help="TCP port (default: 8080)",
         )
-        arguments = parser.parse_args(argv)
-        return cls(host=arguments.host, port=arguments.port)
+        parser.add_argument(
+            "--native",
+            action="store_true",
+            help="open NullBound in a desktop window (requires pywebview)",
+        )
+        return cls(**vars(parser.parse_args(argv)))
 
     @property
     def is_loopback(self) -> bool:

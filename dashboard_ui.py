@@ -11,7 +11,7 @@ import shlex
 
 from nicegui import events, ui
 from app_config import AppConfig
-from operator_settings import OperatorSettingsStore
+from operator_settings import OperatorSettingsStore, THEME_NAMES
 from nullbound_evidence import EvidenceStore, FindingState
 from nullbound_modules import (
     WEB_DISCOVERY_PROFILES,
@@ -791,7 +791,15 @@ class DashboardUI:
         self._client.on_delete(self.dispose)
         ui.add_css(STYLESHEET.read_text(encoding="utf-8"))
         ui.add_head_html(ESCAPE_KEY_BEHAVIOR)
-        ui.colors(primary="#22cfff")
+        ui.add_head_html(
+            "<script>document.documentElement.dataset.theme = "
+            f"{json.dumps(self.settings_store.settings.theme)};</script>"
+        )
+        ui.colors(
+            primary="var(--interactive)",
+            dark="var(--control-surface)",
+            dark_page="var(--control-page)",
+        )
         ui.dark_mode(True)
 
         with ui.element("div").classes("app-shell") as self.shell:
@@ -4560,18 +4568,20 @@ class DashboardUI:
     # === END: MODULE SETTINGS ===
 
     def render_appearance_settings(self) -> None:
-        self.render_settings_heading("Appearance", "Tune density and atmosphere without changing information semantics.")
+        self.render_settings_heading("Appearance", "Choose a color palette for NullBound.")
         with ui.element("section").classes("settings-group"):
             ui.label("THEME").classes("settings-group-title")
-            with ui.element("div").classes("theme-option active"):
-                with ui.element("div").classes("theme-swatches"):
+            with ui.element("div").classes("theme-picker"):
+                ui.select(
+                    THEME_NAMES,
+                    value=self.settings_store.settings.theme,
+                    label="Color palette",
+                    on_change=self.change_theme,
+                ).props("outlined options-dense").classes("config-control theme-select")
+                with ui.element("div").classes("theme-swatches").props('aria-hidden="true"'):
                     ui.element("span").classes("swatch void")
                     ui.element("span").classes("swatch structure")
                     ui.element("span").classes("swatch interactive")
-                with ui.element("div"):
-                    ui.label("NULLBOUND DEFAULT").classes("settings-project-name")
-                    ui.label("VOID / STRUCTURE RED / INTERACTIVE BLUE").classes("settings-meta")
-                icon("check")
 
         with ui.element("section").classes("settings-group"):
             ui.label("DISPLAY").classes("settings-group-title")
@@ -4580,6 +4590,20 @@ class DashboardUI:
             )
             ui.checkbox("CRT scanline overlay", value=True).props("dense").classes("setting-check")
             ui.checkbox("Show navigation badges", value=True).props("dense").classes("setting-check")
+
+    def change_theme(self, event: events.ValueChangeEventArguments) -> None:
+        previous = self.settings_store.settings.theme
+        if event.value == previous:
+            return
+        try:
+            settings = self.settings_store.update(theme=event.value)
+        except (OSError, ValueError) as error:
+            event.sender.set_value(previous)
+            ui.notify(str(error), type="negative")
+            return
+        ui.run_javascript(
+            f"document.documentElement.dataset.theme = {json.dumps(settings.theme)};"
+        )
 
     def render_setting_field(
         self,
@@ -4706,7 +4730,7 @@ class DashboardUI:
     # === END: RUN OUTPUT ===
 
 
-# NiceGUI root callable used by main.py.
+# NiceGUI root callable used by nullbound.py.
 def build_ui(
     app_config: AppConfig | None = None,
     execution_manager: ExecutionManager | None = None,

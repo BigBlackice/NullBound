@@ -1,10 +1,10 @@
 # Third-party software
 
-NullBound launches third-party scanners but does not vendor their source or
-binaries. The optional setup scripts download tools into the ignored
-`.nullbound-tools` directory only when an operator requests installation. Do not
-include that directory in a NullBound source archive, release artifact, container,
-or redistributed VM image without reviewing every upstream license and version.
+Brutepyweb is the only tool included in NullBound releases. Linux and Kali users
+can use the Linux setup script to install missing tools. Windows users install
+external tools independently and make their executables available on `PATH`.
+Keep locally installed tools, including the ignored `.nullbound-tools`
+directory, out of NullBound release archives, containers, and VM images.
 
 | Component | Upstream | NullBound treatment |
 | --- | --- | --- |
@@ -23,8 +23,3 @@ Python application dependencies are installed from `requirements.txt` into the
 operator's environment and remain governed by their upstream licenses. SecLists
 wordlists are discovered from an existing system installation or supplied by the
 operator; NullBound does not copy SecLists into the repository.
-
-NullBound's setup scripts are installation conveniences, not permission to
-redistribute another project's software. Upstream licenses and release terms are
-authoritative and must be checked again when producing a release that embeds any
-third-party component.

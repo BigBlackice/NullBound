@@ -51,27 +51,32 @@ when you enable scope enforcement.
 | sqlmap | Low-impact SQL injection detection |
 | Brutepyweb | Capped CSRF-aware password response testing |
 
-Brutepyweb is bundled with NullBound. The other tools are separate programs that
-NullBound can detect or install with the included setup scripts.
+Brutepyweb is the only tool shipped with NullBound. NullBound can discover
+external tools on `PATH`.
 
-## Quick start on Linux
+## Quick start on Linux and Kali
 
-Python 3.11 or 3.12 is recommended.
+Use Python 3.11 or newer. From a cloned checkout:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python3 ./nullbound.py
+```
 
+The launcher creates `.venv` and installs `requirements.txt` inside it when
+needed. Subsequent launches reuse the environment without contacting PyPI
+when the requirements are satisfied. If Kali reports that virtual environment
+support is missing, install it with `sudo apt install python3-venv`.
+Open <http://127.0.0.1:8080> after startup.
+
+Install external tools separately for the modules you plan to use:
+
+```bash
 # Check which scanner tools are already available
 bash ./scripts/setup-tools.sh --check-only
 
 # Install missing scanner tools
 bash ./scripts/setup-tools.sh
 source ~/.profile
-
-python main.py
 ```
 
 The tool installer supports Debian/Ubuntu, RHEL-family distributions, and Arch
@@ -87,38 +92,32 @@ bash ./scripts/setup-tools.sh --no-persist-path
 bash ./scripts/setup-tools.sh --force
 ```
 
-## Quick start on Windows
+## Running on Windows
 
-Use Python 3.11 or 3.12.
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-
-# Check which scanner tools are already available
-.\scripts\setup-tools.ps1 -CheckOnly
-
-# Install missing scanner tools and add them to your user PATH
-.\scripts\setup-tools.ps1
-
-python .\main.py
-```
-
-The Windows installer keeps portable tools under `.nullbound-tools`. Nmap uses
-its official Windows installer and may display a UAC prompt. If Npcap is missing,
-its free installer must be completed interactively; keep Npcap selected.
-
-Useful installer options:
+Use Python 3.11 or newer. Install the external tools you plan to use from their
+upstream sources and add their executable directories to your Windows `PATH`.
+Open a new PowerShell window after changing `PATH`.
 
 ```powershell
-.\scripts\setup-tools.ps1 -SkipNmap
-.\scripts\setup-tools.ps1 -NoPersistPath
-.\scripts\setup-tools.ps1 -Force
+python .\nullbound.py
 ```
 
 Open <http://127.0.0.1:8080> after starting NullBound.
+
+## Desktop window
+
+After the first launch creates `.venv`, install pywebview into it to enable
+the desktop window. On Linux/Kali with a graphical desktop:
+
+```bash
+.venv/bin/python -m pip install "pywebview[qt]"
+python3 ./nullbound.py --native
+```
+
+On Windows, run `.\.venv\Scripts\python.exe -m pip install pywebview`, then
+`python .\nullbound.py --native`. The desktop window connects to the local NullBound server, so
+`--port` still works. See the [pywebview installation guide](https://pywebview.flowrl.com/guide/installation.html)
+for platform dependencies.
 
 ## Your first scan
 
@@ -240,9 +239,8 @@ used for classification and filtering rather than silently preventing work.
   default and provide reveal and copy controls. Project databases, run logs, and
   artifacts still contain the plaintext values and must be handled as sensitive data.
 
-Scanner executables are downloaded only when the operator runs a setup script and
-are not part of the NullBound source distribution. See
-[`THIRD_PARTY.md`](THIRD_PARTY.md) before redistributing a prepared tool directory.
+Keep locally installed tools and `.nullbound-tools` out of release artifacts.
+See [`THIRD_PARTY.md`](THIRD_PARTY.md) for upstream sources.
 
 ## Proxy routing
 
@@ -262,7 +260,7 @@ NullBound listens only on localhost by default. You can expose it to a trusted L
 explicitly:
 
 ```bash
-python main.py --host 0.0.0.0 --port 8080
+python3 ./nullbound.py --host 0.0.0.0 --port 8080
 ```
 
 There is currently no authentication. Remote users can access functionality that

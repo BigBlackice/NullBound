@@ -8,6 +8,26 @@ from operator_settings import OperatorSettings, OperatorSettingsStore
 
 
 class OperatorSettingsTests(unittest.TestCase):
+    def test_theme_defaults_to_modern_for_existing_settings(self) -> None:
+        settings = OperatorSettings.from_mapping({"schema_version": 1})
+        self.assertEqual(settings.theme, "modern")
+
+    def test_theme_selection_persists(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            store = OperatorSettingsStore(path)
+            for theme in ("silverhand", "classic", "modern"):
+                with self.subTest(theme=theme):
+                    store.update(theme=theme)
+                    self.assertEqual(OperatorSettingsStore(path).settings.theme, theme)
+
+    def test_unknown_saved_theme_preserves_other_settings(self) -> None:
+        settings = OperatorSettings.from_mapping({
+            "schema_version": 1, "theme": "removed-theme", "proxy_port": 9000,
+        })
+        self.assertEqual(settings.theme, "modern")
+        self.assertEqual(settings.proxy_port, 9000)
+
     def test_proxy_and_separate_wordlist_directories_persist(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
