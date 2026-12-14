@@ -165,12 +165,38 @@ button { font-family: inherit; }
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 7px 19px; }
 .brand-mark {
+  position: relative;
   width: 35px;
   height: 35px;
   flex: 0 0 35px;
   background: transparent;
 }
-.brand-mark .q-img__image { object-fit: contain !important; }
+.brand-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--structure);
+  clip-path: polygon(evenodd,
+    3.125% 3.125%, 76.3% 3.125%, 96.875% 23.7%, 96.875% 96.875%, 23.7% 96.875%, 3.125% 76.3%, 3.125% 3.125%,
+    9.375% 9.375%, 9.375% 73.7%, 26.3% 90.625%, 90.625% 90.625%, 90.625% 26.3%, 73.7% 9.375%, 9.375% 9.375%);
+}
+.brand-null {
+  position: absolute;
+  inset: 25%;
+  border: 2.1875px solid var(--interactive);
+  border-radius: 50%;
+  mask-image: linear-gradient(131deg, black 41%, transparent 41%, transparent 59%, black 59%);
+}
+.brand-mark::after {
+  content: "";
+  position: absolute;
+  left: 46.875%;
+  top: 19%;
+  width: 6.25%;
+  height: 62%;
+  background: var(--interactive);
+  transform: rotate(41deg);
+}
 .brand-title { font-size: calc(14px * var(--font-scale)); font-weight: 700; letter-spacing: .15em; line-height: 1; }
 .brand-sub { color: var(--faint); font-size: max(10px, calc(9px * var(--font-scale))); letter-spacing: .16em; margin-top: 5px; }
 /* Keep the navigation toggle beside the workspace heading. */
@@ -1406,6 +1432,7 @@ button { font-family: inherit; }
   .app-shell { --navigation-width: 176px; --inspector-default: 340px; }
   .brand { gap: 8px; padding-left: 0; padding-right: 0; }
   .brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
+  .brand-null { border-width: 1.75px; }
   .brand-title { font-size: calc(12px * var(--font-scale)); letter-spacing: .1em; }
   .brand-sub { font-size: 10px; letter-spacing: .05em; }
   .project-stack { min-width: 380px; }

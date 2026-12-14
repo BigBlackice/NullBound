@@ -43,7 +43,7 @@ from nullbound_scope import (
     evaluate_targets,
 )
 from recon_modules import (
-    FAVICON_DATA_URL, ModuleCatalog, ModuleDefinition, ScanProfile, load_default_catalog,
+    ModuleCatalog, ModuleDefinition, ScanProfile, load_default_catalog,
 )
 
 
@@ -2119,7 +2119,8 @@ class DashboardUI:
         self.nav_badges = {}
         with self.rail:
             with ui.element("div").classes("brand"):
-                ui.image(FAVICON_DATA_URL).classes("brand-mark").props("fit=contain")
+                with ui.element("div").classes("brand-mark").props('role=img aria-label="NullBound logo"'):
+                    ui.element("span").classes("brand-null").props('aria-hidden=true')
                 with ui.element("div").classes("brand-copy"):
                     ui.label("NULL//BOUND").classes("brand-title")
                     ui.label("RECON WORKSPACE").classes("brand-sub")

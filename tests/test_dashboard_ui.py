@@ -127,6 +127,10 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                 dashboard.inspector = ui.element("aside")
                 dashboard.rail = ui.element("aside")
             dashboard.render_rail()
+            marks = [e for e in dashboard.rail.descendants() if "brand-mark" in e.classes]
+            self.assertEqual(len(marks), 1)
+            self.assertEqual(marks[0].tag, "div")
+            self.assertEqual(marks[0]._props["aria-label"], "NullBound logo")
             navigation_buttons = lambda: [e for e in dashboard.rail.descendants() if "navigation-toggle" in e.classes]
             self.assertEqual(navigation_buttons()[0]._props["aria-label"], "Collapse navigation")
             dashboard.toggle_navigation_collapsed()
