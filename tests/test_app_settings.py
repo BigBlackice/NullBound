@@ -15,7 +15,7 @@ class OperatorSettingsTests(unittest.TestCase):
             store = OperatorSettingsStore(path)
             changes = dict(
                 max_concurrent_runs=5, preserve_incomplete_artifacts=False,
-                restore_project_tabs=False, crt_overlay=False, navigation_badges=False,
+                restore_project_tabs=False, navigation_badges=False,
             )
             store.update(**changes)
             loaded = OperatorSettingsStore(path).settings
@@ -26,7 +26,7 @@ class OperatorSettingsTests(unittest.TestCase):
         for value in (0, -1, True, 2.5, "3"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 OperatorSettings.from_mapping({"schema_version": 1, "max_concurrent_runs": value})
-        for name in ("crt_overlay", "navigation_badges", "restore_project_tabs", "preserve_incomplete_artifacts"):
+        for name in ("navigation_badges", "restore_project_tabs", "preserve_incomplete_artifacts"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 OperatorSettings.from_mapping({"schema_version": 1, name: "false"})
 
@@ -45,11 +45,18 @@ class OperatorSettingsTests(unittest.TestCase):
         settings = OperatorSettings.from_mapping({"schema_version": 1})
         self.assertEqual(settings.theme, "modern")
 
+    def test_legacy_overlay_setting_is_ignored(self) -> None:
+        settings = OperatorSettings.from_mapping({
+            "schema_version": 1, "theme": "classic", "crt_overlay": True,
+        })
+        self.assertEqual(settings.theme, "classic")
+        self.assertNotIn("crt_overlay", settings.to_mapping())
+
     def test_theme_selection_persists(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
             store = OperatorSettingsStore(path)
-            for theme in ("silverhand", "classic", "modern"):
+            for theme in ("silverhand", "classic", "retro", "stinky_bright", "modern"):
                 with self.subTest(theme=theme):
                     store.update(theme=theme)
                     self.assertEqual(OperatorSettingsStore(path).settings.theme, theme)

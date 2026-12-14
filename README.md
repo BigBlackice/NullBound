@@ -53,9 +53,21 @@ At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. 
 
 Drag the left edge of Launchpad's configuration panel to resize it. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
-Settings also controls concurrent runs, startup tab restoration, scanlines, and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
+Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
 
 Projects are stored under `~/.nullbound/projects/` by default. To back up a project, close NullBound and copy the whole project directory. Credential findings can contain plaintext passwords in saved logs and evidence. Keep the app on localhost or a trusted network because it has no authentication.
+
+Appearance offers Modern, Silverhand, Classic Cyberpunk, Retro Cyberpunk with CRT scanlines, and the light Stinky Bright theme.
+
+## Retention and cleanup
+
+Runs without a project last until you exit NullBound. Closing the browser tab keeps them; restarting the app does not restore them.
+
+To save them, create a project before exiting. Finish or cancel active runs first, then choose **ADD TO PROJECT** to move all session runs into it, **DELETE PERMANENTLY** to discard them, or **CANCEL** to leave them as they are. Opening an existing project does not attach them.
+
+Closing a project tab leaves its data on disk. Projects have no automatic cleanup. The partial-artifact retention setting described above never removes completed results, logs, or run metadata.
+
+To delete a project, close NullBound, back up what you need, and delete the whole project folder. Deleting individual database files or artifacts can break evidence links. Crashes can leave `nullbound-runs-*` folders in your system's temporary directory; check for output you want to keep, then remove them after stopping all NullBound processes.
 
 ## License and roadmap
 

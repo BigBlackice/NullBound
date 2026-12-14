@@ -70,7 +70,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             with patch("app_gui.ui.run_javascript") as javascript:
                 for name, value in (
                     ("max_concurrent_runs", "5"), ("preserve_incomplete_artifacts", False),
-                    ("restore_project_tabs", False), ("crt_overlay", False),
+                    ("restore_project_tabs", False),
                     ("navigation_badges", False),
                 ):
                     await dashboard.change_runtime_setting(name, SimpleNamespace(value=value))
@@ -79,9 +79,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             self.assertEqual(dashboard.execution_manager.max_concurrent, 5)
             self.assertFalse(dashboard.execution_manager.preserve_incomplete_artifacts)
             self.assertFalse(loaded.restore_project_tabs)
-            self.assertFalse(loaded.crt_overlay)
             self.assertFalse(loaded.navigation_badges)
-            self.assertTrue(any('dataset.crtOverlay = "false"' in script for script in scripts))
             self.assertTrue(any('dataset.navigationBadges = "false"' in script for script in scripts))
 
     async def test_invalid_or_unsaved_preferences_leave_runtime_unchanged(self) -> None:
@@ -123,6 +121,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                 settings_store=settings, project_workspace=workspace,
                 execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
             )
+            dashboard.dark_mode = ui.dark_mode(True)
             with ui.column() as host:
                 dashboard.render_general_settings()
                 dashboard.render_appearance_settings()
@@ -130,7 +129,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             checks = {element.text: element for element in elements if isinstance(element, ui.checkbox)}
             self.assertEqual(set(checks), {
                 "Preserve incomplete run artifacts", "Restore open project tabs on startup",
-                "CRT scanline overlay", "Show navigation badges",
+                "Show navigation badges",
             })
             for checkbox in checks.values():
                 self.assertTrue(checkbox._change_handlers)
@@ -140,6 +139,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             self.assertEqual(len(themes), 1)
             self.assertEqual(themes[0].options, {
                 "modern": "Modern", "silverhand": "Silverhand", "classic": "Classic Cyberpunk",
+                "retro": "Retro Cyberpunk", "stinky_bright": "Stinky Bright",
             })
             self.assertEqual(themes[0].value, "modern")
             self.assertTrue(themes[0]._change_handlers)
@@ -147,10 +147,11 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                 themes[0].set_value("silverhand")
             self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, "silverhand")
             javascript.assert_called_once_with('document.documentElement.dataset.theme = "silverhand";')
-            for theme in ("classic", "modern"):
+            for theme in ("classic", "retro", "stinky_bright", "modern"):
                 with patch("app_gui.ui.run_javascript"):
                     themes[0].set_value(theme)
                 self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, theme)
+                self.assertEqual(dashboard.dark_mode.value, theme != "stinky_bright")
             with patch.object(settings, "update", side_effect=OSError("read-only")), patch("app_gui.ui.notify") as notify:
                 themes[0].set_value("silverhand")
             self.assertEqual(themes[0].value, "modern")
@@ -784,10 +785,10 @@ class LayoutStylesTests(TestCase):
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
         tokens = {}
         selectors = [":root"]
-        if theme != "classic":
-            selectors.append(':root:not([data-theme="classic"])')
-        if theme == "silverhand":
-            selectors.append(':root[data-theme="silverhand"]')
+        if theme not in {"classic", "retro"}:
+            selectors.append(':root:where(:not([data-theme="classic"]):not([data-theme="retro"]))')
+        if theme in {"silverhand", "stinky_bright"}:
+            selectors.append(f':root[data-theme="{theme}"]')
         for selector in selectors:
             block = re.search(re.escape(selector) + r"\s*\{([^}]+)\}", stylesheet)
             tokens.update(re.findall(r"(--[\w-]+):\s*([^;]+);", block.group(1)))
@@ -801,14 +802,15 @@ class LayoutStylesTests(TestCase):
             linear = tuple(value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4 for value in color)
             return sum(value * weight for value, weight in zip(linear, (.2126, .7152, .0722)))
 
-        for theme in ("modern", "silverhand"):
+        for theme in ("modern", "silverhand", "stinky_bright"):
             tokens = self.theme_tokens(theme)
             surface, accent = rgb(tokens["--surface"]), rgb(tokens["--structure"])
             task_surface = tuple(.94 * base + .06 * tint for base, tint in zip(surface, accent))
             for role in ("--text", "--muted", "--faint", "--structure", "--interactive"):
                 for background in (surface, task_surface):
                     with self.subTest(theme=theme, role=role, background=background):
-                        contrast = (luminance(rgb(tokens[role])) + .05) / (luminance(background) + .05)
+                        levels = sorted((luminance(rgb(tokens[role])), luminance(background)))
+                        contrast = (levels[1] + .05) / (levels[0] + .05)
                         self.assertGreaterEqual(contrast, 5)
 
     def test_modern_has_neutral_surfaces_and_its_own_sans_serif_font(self) -> None:
@@ -820,6 +822,13 @@ class LayoutStylesTests(TestCase):
         self.assertIn("sans-serif", modern["--ui-font"])
         for theme in ("silverhand", "classic"):
             self.assertEqual(self.theme_tokens(theme)["--ui-font"], "var(--mono)")
+
+    def test_retro_clones_classic_and_alone_has_scanlines(self) -> None:
+        self.assertEqual(self.theme_tokens("retro"), self.theme_tokens("classic"))
+        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        selectors = re.findall(r"([^{}]+)\{[^{}]*repeating-linear-gradient[^{}]*\}", stylesheet)
+        self.assertEqual([selector.strip() for selector in selectors], [':root[data-theme="retro"] body::after'])
+        self.assertNotIn("data-crt-overlay", stylesheet)
 
     def test_larger_ui_type_keeps_code_surfaces_monospace(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")

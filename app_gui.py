@@ -807,8 +807,6 @@ class DashboardUI:
         ui.add_head_html(
             "<script>document.documentElement.dataset.theme = "
             f"{json.dumps(self.settings_store.settings.theme)};"
-            "document.documentElement.dataset.crtOverlay = "
-            f"{json.dumps(str(self.settings_store.settings.crt_overlay).lower())};"
             "document.documentElement.dataset.navigationBadges = "
             f"{json.dumps(str(self.settings_store.settings.navigation_badges).lower())};</script>"
         )
@@ -817,7 +815,7 @@ class DashboardUI:
             dark="var(--control-surface)",
             dark_page="var(--control-page)",
         )
-        ui.dark_mode(True)
+        self.dark_mode = ui.dark_mode(self.settings_store.settings.theme != "stinky_bright")
 
         with ui.element("div").classes("app-shell launchpad-mode") as self.shell:
             self.rail = ui.element("aside").classes("rail")
@@ -4621,10 +4619,6 @@ class DashboardUI:
             ui.label("DISPLAY").classes("settings-group-title")
             settings = self.settings_store.settings
             ui.checkbox(
-                "CRT scanline overlay", value=settings.crt_overlay,
-                on_change=partial(self.change_runtime_setting, "crt_overlay"),
-            ).props("dense").classes("setting-check")
-            ui.checkbox(
                 "Show navigation badges", value=settings.navigation_badges,
                 on_change=partial(self.change_runtime_setting, "navigation_badges"),
             ).props("dense").classes("setting-check")
@@ -4644,13 +4638,11 @@ class DashboardUI:
             await self.execution_manager.set_max_concurrent(settings.max_concurrent_runs)
         elif name == "preserve_incomplete_artifacts":
             self.execution_manager.preserve_incomplete_artifacts = settings.preserve_incomplete_artifacts
-        elif name in {"crt_overlay", "navigation_badges"}:
-            attribute = "crtOverlay" if name == "crt_overlay" else "navigationBadges"
+        elif name == "navigation_badges":
             ui.run_javascript(
-                f"document.documentElement.dataset.{attribute} = {json.dumps(str(value).lower())};"
+                f"document.documentElement.dataset.navigationBadges = {json.dumps(str(value).lower())};"
             )
-            if name == "navigation_badges":
-                self.refresh_navigation_badges()
+            self.refresh_navigation_badges()
 
     def change_theme(self, event: events.ValueChangeEventArguments) -> None:
         previous = self.settings_store.settings.theme
@@ -4662,6 +4654,7 @@ class DashboardUI:
             event.sender.set_value(previous)
             ui.notify(str(error), type="negative")
             return
+        self.dark_mode.set_value(settings.theme != "stinky_bright")
         ui.run_javascript(
             f"document.documentElement.dataset.theme = {json.dumps(settings.theme)};"
         )

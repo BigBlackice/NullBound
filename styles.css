@@ -17,7 +17,6 @@
   --card-frame: var(--structure);
   --card-frame-width: 3px;
   --card-inner-cut: 9px;
-  --scanline-opacity: .42;
   --control-surface: #1d1d1d;
   --control-page: #121212;
   --mono: Consolas, "Lucida Console", "Cascadia Mono", monospace;
@@ -26,7 +25,7 @@
 }
 
 /* The softer themes share the same surface hierarchy and severity colors. */
-:root:not([data-theme="classic"]) {
+:root:where(:not([data-theme="classic"]):not([data-theme="retro"])) {
   --void: #181a1b;
   --surface: #242729;
   --structure: #b0b7c1;
@@ -40,7 +39,6 @@
   --card-frame-width: 2px;
   /* Parallel 45-degree cuts need an offset of (sqrt(2) - 2) times the inset. */
   --card-inner-cut: calc(11px - var(--card-frame-width) * .585786);
-  --scanline-opacity: .10;
   --control-surface: var(--surface);
   --control-page: var(--void);
   --severity-critical: #e48a95;
@@ -61,6 +59,23 @@
   --ui-font: var(--mono);
 }
 
+/* Modern layout with a light palette. */
+:root[data-theme="stinky_bright"] {
+  color-scheme: light;
+  --void: #f1f3f5;
+  --surface: #ffffff;
+  --structure: #525d68;
+  --interactive: #006472;
+  --text: #182126;
+  --muted: #404b55;
+  --faint: #515c66;
+  --severity-critical: #ad1735;
+  --severity-high: #934000;
+  --severity-medium: #715400;
+  --severity-low: #225e8b;
+  --severity-info: #256640;
+}
+
 /* Global reset, viewport containment, typography, and CRT scanline overlay. */
 * { box-sizing: border-box; }
 html, body, #q-app {
@@ -76,17 +91,15 @@ body {
   font-family: var(--ui-font);
   background: var(--void);
 }
-body::after {
+:root[data-theme="retro"] body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 10000;
   pointer-events: none;
-  background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(0, 0, 0, .10) 4px);
-  opacity: var(--scanline-opacity);
+  background: repeating-linear-gradient(0deg, transparent 0, transparent 3px, rgba(0, 0, 0, .28) 3px, rgba(0, 0, 0, .28) 4px);
 }
 button { font-family: inherit; }
-:root[data-crt-overlay="false"] body::after { display: none; }
 :root[data-navigation-badges="false"] .nav-count { display: none; }
 .nicegui-content {
   width: 100%;
@@ -769,8 +782,8 @@ button { font-family: inherit; }
 .tone-allowed, .tone-completed, .tone-verified, .tone-confirmed, .tone-in-scope { --record-tone: var(--interactive); }
 .tone-running, .tone-review, .tone-review-required, .tone-unmatched, .tone-queued { --record-tone: var(--severity-medium); }
 .tone-denied, .tone-failed { --record-tone: var(--structure); }
-:root:not([data-theme="classic"]):not([data-theme="silverhand"]) .tone-denied,
-:root:not([data-theme="classic"]):not([data-theme="silverhand"]) .tone-failed { --record-tone: var(--severity-critical); }
+:root:where(:not([data-theme="classic"]):not([data-theme="retro"])):not([data-theme="silverhand"]) .tone-denied,
+:root:where(:not([data-theme="classic"]):not([data-theme="retro"])):not([data-theme="silverhand"]) .tone-failed { --record-tone: var(--severity-critical); }
 .tone-cancelled { --record-tone: var(--faint); }
 
 /* Selected-module configuration inspector. */
@@ -1151,7 +1164,7 @@ button { font-family: inherit; }
 .settings-action { border: 1px solid var(--structure); border-radius: 0 !important; color: var(--interactive) !important; font-size: max(10px, calc(9px * var(--font-scale))) !important; letter-spacing: .08em; }
 .settings-action.primary { border-color: var(--interactive); }
 .settings-action.danger { border-color: var(--structure); color: var(--text) !important; }
-:root:not([data-theme="classic"]):not([data-theme="silverhand"]) .settings-action.danger {
+:root:where(:not([data-theme="classic"]):not([data-theme="retro"])):not([data-theme="silverhand"]) .settings-action.danger {
   border-color: var(--severity-critical);
   color: var(--severity-critical) !important;
 }

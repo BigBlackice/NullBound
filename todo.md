@@ -315,14 +315,15 @@ the manifests nor ordinary run folders should be described as physically immutab
   affect queued runs without stopping active ones; incomplete-artifact retention
   is captured per new run, with logs/manifests always retained; project-tab
   restoration is configurable for app startup without closing current tabs.
-- [x] Persist and apply the CRT overlay and navigation-badge display toggles
+- [x] Apply CRT scanlines only to Retro Cyberpunk; offer Stinky Bright as a
+  light theme based on Modern. Persist and apply navigation-badge toggles
   immediately. Badge totals use cached SQL counts rather than loading records.
   Remove the unused Compact/Comfortable density selector entirely.
 - [ ] Bound regex scope matching time or restrict supported expressions. The
   current 512-character limit and compile cache do not prevent catastrophic
   backtracking in Python `re`; a pathological operator-defined pattern can stall
   scope evaluation against discovered data.
-- [ ] Finish concise retention/cleanup documentation: explain when session-only
+- [x] Finish concise retention/cleanup documentation: explain when session-only
   runs disappear, the explicit attach/delete prompt, and that closing a project tab
   does not delete its evidence. Whole-project backup is already documented.
 - [ ] Perform a fresh Kali/Linux end-to-end smoke test with real installed tools,

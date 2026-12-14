@@ -11,6 +11,5 @@
   "max_concurrent_runs": 3,
   "preserve_incomplete_artifacts": true,
   "restore_project_tabs": true,
-  "crt_overlay": true,
   "navigation_badges": true
 }
