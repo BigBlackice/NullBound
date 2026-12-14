@@ -38,6 +38,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             self.assertIn("ADDITIONAL ARGUMENTS", labels)
             self.assertNotIn("RUN OPTIONS", labels)
             self.assertNotIn("MODULE OPTIONS", labels)
+            self.assertNotIn("RUN TIMEOUT / SECONDS", labels)
             fields = [element for element in host.descendants() if isinstance(element, ui.textarea)]
             extra = next(element for element in fields if element.value == "")
             previous_id = extra.id
@@ -55,6 +56,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                 start.return_value = SimpleNamespace(id="RUN-FIXTURE")
                 await dashboard.launch_selected_module()
                 self.assertEqual(start.call_args.args[0].additional_arguments, ("-H", "X-Test: literal value"))
+                self.assertIsNone(start.call_args.args[0].timeout_seconds)
             extra.set_value('--output=elsewhere.jsonl')
             self.assertTrue(any("managed by NullBound" in element.text for element in dashboard.command_preview_host.descendants() if isinstance(element, ui.label)))
             host.delete()
@@ -842,6 +844,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn("cursor: col-resize", stylesheet)
         self.assertIn(".app-shell .inspector-resize-handle { display: none !important; }", stylesheet)
         self.assertIn("container: launchpad-workspace / inline-size", stylesheet)
+        self.assertIn(".app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }", stylesheet)
 
     def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")

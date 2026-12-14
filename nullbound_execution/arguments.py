@@ -63,6 +63,33 @@ def overrides(request: RunRequest) -> dict[str, str]:
 
 
 def prepare_request(request: RunRequest) -> RunRequest:
+    # Profile options need the same validation and evidence metadata as manual options.
+    template = list(request.profile.arguments)
+    profile_options = []
+    remaining = []
+    flags = option_flags(request)
+    index = 0
+    while index < len(template):
+        argument = template[index]
+        flag, separator, _ = argument.partition("=")
+        if flag in flags:
+            profile_options.append(argument)
+            if not separator:
+                index += 1
+                if index == len(template):
+                    raise ExecutionError(f"profile argument {flag} requires a value")
+                profile_options.append(template[index])
+        else:
+            remaining.append(argument)
+        index += 1
+    if request.module.adapter == "brutepyweb":
+        if remaining.count("{target}") != 1 or any(token in remaining for token in ("{targets}", "{target_file}")):
+            raise ExecutionError("Brutepyweb profiles require a single {target} placeholder")
+        profile_options.extend(argument for argument in remaining if argument != "{target}")
+        remaining = ["{target}"]
+    if profile_options:
+        request = replace(request, profile=replace(request.profile, arguments=tuple(remaining)),
+                          additional_arguments=(*profile_options, *request.additional_arguments))
     if not request.additional_arguments:
         return request
     managed = set(MANAGED_FLAGS.get(request.module.adapter, "").split())

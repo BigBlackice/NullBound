@@ -348,7 +348,10 @@ class WebDiscoveryModule:
                     f"Subfinder profile is unavailable: {discovery_profile.subfinder_profile}"
                 )
         else:
-            profile = HTTPX_DISCOVERY_PROFILE if module_id == "04" else module.default_profile
+            profile = (
+                next((item for item in module.profiles if item.name == HTTPX_DISCOVERY_PROFILE.name), HTTPX_DISCOVERY_PROFILE)
+                if module_id == "04" else module.default_profile
+            )
         return RunRequest(
             module=module,
             profile=profile,

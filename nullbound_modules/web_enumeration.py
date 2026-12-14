@@ -491,7 +491,7 @@ class WebEnumerationModule:
         proxy: ProxyConfig | None,
     ) -> RunRequest:
         module = self.module_catalog.get(stage.module_id)
-        profile = stage.profile
+        profile = next((profile for profile in module.profiles if profile.name == stage.profile.name), stage.profile)
         if stage.target_source == "anchor" and include_subdomains:
             profile = ScanProfile(
                 name=profile.name,

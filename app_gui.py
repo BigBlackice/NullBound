@@ -19,6 +19,8 @@ from nullbound_modules import (
     WEB_ENUMERATION_ID,
     WebDiscoveryModule,
     WebEnumerationModule,
+    builtin_stage_profiles,
+    register_stage_profiles,
 )
 from nullbound_execution import (
     SECLISTS_PASSWORD_ROOT, SECLISTS_WEB_CONTENT_ROOT, ExecutionError,
@@ -154,6 +156,7 @@ class DashboardUI:
         # NiceGUI creates this controller for each page load. Re-reading the
         # catalog here makes a normal browser refresh the explicit reload point.
         self.module_catalog = module_catalog or load_default_catalog()
+        register_stage_profiles(self.module_catalog)
         modules = self.module_catalog.modules
         if not modules:
             raise ValueError("module catalog must contain at least one module")
@@ -235,9 +238,9 @@ class DashboardUI:
         self.settings_module_id = modules[0].id
         self.settings_profile_index = 0
         self.settings_profile_drafts: dict[str, list[dict[str, object]]] = {}
+        self.settings_module_edits: dict[str, dict[str, str]] = {}
         self.module_health: dict[str, ToolHealth] = {}
         self.run_state_filter = "ALL"
-        self.run_timeout_values = {module.id: "" for module in modules}
         self.attack_confirmations = {
             module.id: False for module in modules if module.eyebrow == "attack"
         }
@@ -1232,12 +1235,6 @@ class DashboardUI:
         self.settings_profile_index = 0
         self.render_settings_content()
 
-    def new_settings_module(self) -> None:
-        self.settings_module_id = "__new__"
-        self.settings_profile_index = 0
-        self.settings_profile_drafts.pop("__new__", None)
-        self.render_settings_content()
-
     def select_finding(self, finding_id: str) -> None:
         previous_id = self.selected_finding_id
         self.selected_finding_id = finding_id
@@ -1394,9 +1391,6 @@ class DashboardUI:
         event: events.ValueChangeEventArguments,
     ) -> None:
         self.module_config_values.setdefault(module_id, {})[field_id] = str(event.value or "")
-
-    def set_run_timeout(self, module_id: str, event: events.ValueChangeEventArguments) -> None:
-        self.run_timeout_values[module_id] = str(event.value or "").strip()
 
     def set_web_discovery_scope_items(
         self, event: events.ValueChangeEventArguments
@@ -1632,16 +1626,11 @@ class DashboardUI:
                 (field.id, self.module_config_values.get(module.id, {}).get(field.id, ""))
                 for field in module.config_fields
             )
-            timeout_text = self.run_timeout_values.get(module.id, "").strip()
-            timeout_seconds = int(timeout_text) if timeout_text else None
-            if timeout_seconds is not None and timeout_seconds < 1:
-                raise ValueError("run timeout must be a positive number of seconds")
             request = RunRequest(
                 module=module,
                 profile=self._selected_profile(module),
                 context=context,
                 options=options,
-                timeout_seconds=timeout_seconds,
                 proxy=self.proxy_config(),
                 additional_arguments=parse_additional_arguments(self.additional_arguments.get(module.id, "")),
             )
@@ -3531,14 +3520,6 @@ class DashboardUI:
                         ).props("dense").classes("check-row")
 
                 with ui.element("div").classes("field"):
-                    ui.label("RUN TIMEOUT / SECONDS").classes("field-label")
-                    ui.input(
-                        value=self.run_timeout_values.get(module.id, ""),
-                        placeholder="optional / no limit",
-                        on_change=partial(self.set_run_timeout, module.id),
-                    ).props("dense outlined clearable type=number min=1").classes("config-control")
-
-                with ui.element("div").classes("field"):
                     ui.label("COMMAND PREVIEW").classes("field-label")
                     self.command_preview_host = ui.element("div").classes("command-preview")
 
@@ -4370,10 +4351,9 @@ class DashboardUI:
             ).classes("settings-note warning")
 
     # === START: MODULE SETTINGS ===
-    def _profile_drafts(self, key: str, module: ModuleDefinition | None) -> list[dict[str, object]]:
+    def _profile_drafts(self, key: str, module: ModuleDefinition) -> list[dict[str, object]]:
         if key not in self.settings_profile_drafts:
-            profiles = module.profiles if module else ()
-            self.settings_profile_drafts[key] = [profile.to_mapping() for profile in profiles]
+            self.settings_profile_drafts[key] = [profile.to_mapping() for profile in module.profiles]
         return self.settings_profile_drafts[key]
 
     def select_settings_profile(self, index: int) -> None:
@@ -4381,20 +4361,26 @@ class DashboardUI:
         self.render_settings_content()
 
     def add_settings_profile(self) -> None:
-        module = None if self.settings_module_id == "__new__" else self.module_catalog.get(self.settings_module_id)
+        module = self.module_catalog.get(self.settings_module_id)
         drafts = self._profile_drafts(self.settings_module_id, module)
-        drafts.append({
-            "name": f"Profile {len(drafts) + 1}", "options": [], "command": [],
-            "arguments": ["{targets}"], "output_format": "text",
-        })
+        template = dict(drafts[min(self.settings_profile_index, len(drafts) - 1)]) if drafts else module.default_profile.to_mapping()
+        number = len(drafts) + 1
+        while f"Profile {number}".casefold() in {str(draft["name"]).casefold() for draft in drafts}:
+            number += 1
+        template["name"] = f"Profile {number}"
+        drafts.append(template)
         self.settings_profile_index = len(drafts) - 1
         self.render_settings_content()
 
     def delete_settings_profile(self, index: int) -> None:
-        module = None if self.settings_module_id == "__new__" else self.module_catalog.get(self.settings_module_id)
+        module = self.module_catalog.get(self.settings_module_id)
         drafts = self._profile_drafts(self.settings_module_id, module)
-        if 0 <= index < len(drafts):
-            drafts.pop(index)
+        if not 0 <= index < len(drafts):
+            return
+        if len(drafts) <= 1 or str(drafts[index]["name"]) in self.required_profile_names(module.id):
+            ui.notify("Keep at least one profile and all built-in workflow profiles", type="warning")
+            return
+        drafts.pop(index)
         self.settings_profile_index = max(0, min(self.settings_profile_index, len(drafts) - 1))
         self.render_settings_content()
 
@@ -4424,15 +4410,17 @@ class DashboardUI:
     @staticmethod
     def _parse_argument_template(value: str) -> tuple[str, ...]:
         """Split an argv editor value without consuming Windows path backslashes."""
-        tokens = shlex.split(value, posix=False)
-        return tuple(
-            token[1:-1]
-            if len(token) >= 2 and token[0] == token[-1] and token[0] in {'"', "'"}
-            else token
-            for token in tokens
-        )
+        return parse_additional_arguments(value)
+
+    @staticmethod
+    def required_profile_names(module_id: str) -> set[str]:
+        names = {profile.name for owner, profile in builtin_stage_profiles() if owner == module_id}
+        if module_id == "01":
+            names.update(profile.subfinder_profile for profile in WEB_DISCOVERY_PROFILES)
+        return names
 
     def save_settings_module(self) -> None:
+        original = None
         try:
             drafts = self.settings_profile_drafts.get(self.settings_module_id, [])
             if not drafts:
@@ -4447,92 +4435,81 @@ class DashboardUI:
                 payload = dict(draft)
                 payload["arguments"] = arguments
                 profiles.append(ScanProfile.from_mapping(payload))
-            values = {
-                "eyebrow": str(self.module_eyebrow.value or ""),
-                "description": str(self.module_description.value or ""),
-                "bin": str(self.module_binary.value or ""),
-                "path": str(self.module_path.value or ""),
-                "icon": str(self.module_icon.value or "").strip() or "extension",
-                "target_placeholder": str(self.module_target_placeholder.value or ""),
-                "profiles": profiles,
-            }
-            if self.settings_module_id == "__new__":
-                module = self.module_catalog.create_module(**values)
-            else:
-                module = self.module_catalog.replace_module(self.settings_module_id, **values)
+            original = self.module_catalog.get(self.settings_module_id)
+            if not self.required_profile_names(original.id).issubset({profile.name for profile in profiles}):
+                raise ValueError("Built-in workflow profiles cannot be removed or renamed")
+            module = self.module_catalog.replace_module(
+                original.id, path=str(self.module_path.value or ""),
+                summary=str(self.module_summary.value or ""), profiles=profiles,
+            )
             self.module_catalog.save()
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, ExecutionError) as error:
+            if original is not None:
+                self.module_catalog.replace_module(
+                    original.id, path=original.path, summary=original.summary, profiles=original.profiles,
+                )
             ui.notify(str(error), type="negative")
             return
         self.settings_module_id = module.id
+        self.settings_module_edits.pop(module.id, None)
         self.settings_profile_drafts[module.id] = [profile.to_mapping() for profile in module.profiles]
-        self.settings_profile_drafts.pop("__new__", None)
         self.target_modes.setdefault(module.id, "direct")
         self.direct_targets.setdefault(module.id, "")
-        self.selected_profiles[module.id] = module.default_profile.name
+        if self.selected_profiles.get(module.id) not in module.profile_names:
+            self.selected_profiles[module.id] = module.default_profile.name
         self.module_config_values.setdefault(module.id, {})
-        self.run_timeout_values.setdefault(module.id, "")
         ui.notify(f"Saved module {module.id} / {module.bin}", type="positive")
         self.render_settings_content()
         if self.active_view == "launchpad":
             self.render_workspace()
+            if hasattr(self, "inspector"):
+                self.render_inspector()
 
-    def confirm_delete_settings_module(self) -> None:
-        if self.settings_module_id == "__new__":
-            return
-        module = self.module_catalog.get(self.settings_module_id)
-        with ui.dialog().classes("project-dialog") as dialog, ui.card().classes("project-modal"):
-            ui.label("DELETE MODULE").classes("section-kicker")
-            ui.label(module.description).classes("settings-title")
-            ui.label("This removes the module definition and all of its scan profiles.").classes(
-                "settings-section-copy"
-            )
-            with ui.element("div").classes("settings-actions"):
-                ui.button(
-                    "DELETE", on_click=lambda: (dialog.close(), self.delete_settings_module(module.id))
-                ).props("flat no-caps").classes("settings-action danger")
-                ui.button("CANCEL", on_click=dialog.close).props("flat no-caps").classes("settings-action")
-        dialog.open()
-
-    def delete_settings_module(self, module_id: str) -> None:
-        try:
-            if len(self.module_catalog) <= 1:
-                raise ValueError("NullBound requires at least one module")
-            self.module_catalog.remove_module(module_id)
-            self.module_catalog.save()
-        except (OSError, ValueError) as error:
-            ui.notify(str(error), type="negative")
-            return
-        self.settings_profile_drafts.pop(module_id, None)
-        self.module_health.pop(module_id, None)
-        self.target_modes.pop(module_id, None)
-        self.direct_targets.pop(module_id, None)
-        self.selected_profiles.pop(module_id, None)
-        self.module_config_values.pop(module_id, None)
-        self.run_timeout_values.pop(module_id, None)
-        self.settings_module_id = self.module_catalog.modules[0].id
-        if self.selected_module_id == module_id:
-            self.selected_module_id = self.settings_module_id
+    def edit_workflow_profile(self, module_id: str, name: str) -> None:
+        self.settings_module_id = module_id
+        self.settings_profile_index = self.module_catalog.get(module_id).profile_names.index(name)
         self.render_settings_content()
-        self.render_workspace()
+
+    def render_workflow_settings(self) -> None:
+        from nullbound_modules import WEB_ENUMERATION_CHAINS
+        ui.label("Web Discovery" if self.settings_module_id == WEB_DISCOVERY_ID else "Web Enumeration").classes("settings-section-title")
+        ui.label("Built-in stage order is fixed. Edit the tool profiles used by each stage below.").classes("settings-note")
+        if self.settings_module_id == WEB_DISCOVERY_ID:
+            refs = [("01", profile.subfinder_profile, profile.name) for profile in WEB_DISCOVERY_PROFILES]
+            refs.extend((owner, profile.name, "Web validation") for owner, profile in builtin_stage_profiles() if profile.name == "Discovery web metadata")
+            refs.append(("02", self.module_catalog.get("02").default_profile.name, "DNS resolution"))
+        else:
+            refs = [(stage.module_id, stage.profile.name, chain.name) for chain in WEB_ENUMERATION_CHAINS for stage in chain.stages]
+        for owner, name, label in refs:
+            tool = self.module_catalog.get(owner)
+            ui.button(
+                f"{label} / {tool.bin.upper()} / {name}",
+                on_click=partial(self.edit_workflow_profile, owner, name),
+            ).props("flat no-caps").classes("settings-action")
 
     def render_module_settings(self) -> None:
-        self.render_settings_heading("Modules", "Manage executable adapters and their scan profiles.")
+        self.render_settings_heading("Modules", "Edit Launchpad tools and their scan profiles.")
         with ui.element("div").classes("module-settings-layout"):
             with ui.element("aside").classes("settings-module-list"):
-                with ui.element("button").classes(
-                    "settings-module-add active" if self.settings_module_id == "__new__" else "settings-module-add"
-                ).props("type=button").on("click", self.new_settings_module):
-                    ui.label("+")
-                    ui.label("ADD MODULE")
-                for module in self.module_catalog:
+                ui.button("ADD MODULE").props("flat no-caps").classes("settings-module-add").disable()
+                ui.label("MULTI-STEP MODULES").classes("settings-group-title")
+                for module_id, name in ((WEB_DISCOVERY_ID, "Web Discovery"), (WEB_ENUMERATION_ID, "Web Enumeration")):
+                    classes = "settings-module-item active" if module_id == self.settings_module_id else "settings-module-item"
+                    ui.button(name, on_click=partial(self.select_settings_module, module_id)).props("flat no-caps").classes(classes)
+                attack_modules = tuple(module for module in self.module_catalog if module.eyebrow == "attack")
+                launchers = tuple(module for module in self.module_catalog if module.eyebrow != "attack")
+                for module in (*attack_modules, *launchers):
+                    if attack_modules and module == attack_modules[0]:
+                        ui.label("ATTACK LAUNCHERS").classes("settings-group-title")
+                    if launchers and module == launchers[0]:
+                        ui.label("SINGLE-TOOL LAUNCHERS").classes("settings-group-title")
                     classes = "settings-module-item active" if module.id == self.settings_module_id else "settings-module-item"
                     with ui.element("button").classes(classes).props("type=button").on(
                         "click", partial(self.select_settings_module, module.id)
                     ):
                         icon(module.icon)
                         with ui.element("div").classes("settings-module-copy"):
-                            ui.label(module.description)
+                            ui.label(module.bin.upper())
                             ui.label(f"{module.id} / {module.bin.upper()}").classes("settings-meta")
                         health = self.module_health.get(module.id)
                         state = health.state if health else "UNCHECKED"
@@ -4541,40 +4518,30 @@ class DashboardUI:
                         )
 
             with ui.element("section").classes("settings-module-editor"):
-                if self.settings_module_id == "__new__":
-                    module = None
-                    module_id = self.module_catalog.next_id()
-                else:
-                    module = self.module_catalog.get(self.settings_module_id)
-                    module_id = module.id
+                if self.settings_module_id in {WEB_DISCOVERY_ID, WEB_ENUMERATION_ID}:
+                    self.render_workflow_settings()
+                    return
+                module = self.module_catalog.get(self.settings_module_id)
 
                 drafts = self._profile_drafts(self.settings_module_id, module)
-                with ui.element("div").classes("settings-field-grid"):
-                    self.module_eyebrow = self.render_setting_field(
-                        "TYPE / EYEBROW", module.eyebrow if module else "",
-                        placeholder="e.g. discovery",
-                    )
-                    self.render_setting_field("AUTO ID", module_id, readonly=True)
-                self.module_description = self.render_setting_field(
-                    "DESCRIPTION", module.description if module else "",
-                    placeholder="what the module does",
+                self.render_setting_field("TOOL", module.bin.upper(), readonly=True)
+                edits = self.settings_module_edits.setdefault(module.id, {
+                    "summary": module.summary or module.description, "path": module.path,
+                })
+                self.module_summary = self.render_setting_field(
+                    "LAUNCHPAD DESCRIPTION", edits["summary"],
                 )
-                with ui.element("div").classes("settings-field-grid"):
-                    self.module_binary = self.render_setting_field(
-                        "BINARY", module.bin if module else "", placeholder="e.g. subfinder"
-                    )
-                    self.module_icon = self.render_setting_field(
-                        "ICON (OPTIONAL)", module.icon if module else "",
-                        placeholder="default icon if empty",
-                    )
+                self.module_summary.on_value_change(lambda event: edits.__setitem__("summary", str(event.value or "")))
                 self.module_path = self.render_setting_field(
-                    "EXECUTABLE PATH", module.path if module else "",
+                    "EXECUTABLE PATH", edits["path"],
                     placeholder="binary name or full executable path",
                 )
-                self.module_target_placeholder = self.render_setting_field(
-                    "TARGET PLACEHOLDER", module.target_placeholder if module else "",
-                    placeholder="e.g. example.com or https://example.com",
-                )
+                self.module_path.on_value_change(lambda event: edits.__setitem__("path", str(event.value or "")))
+                ui.label(
+                    "Profiles supply the base arguments; Launchpad Additional arguments are appended at launch. "
+                    "Keep one target placeholder: {target}, {targets}, or {target_file}. "
+                    "Output files and proxy routing are managed by NullBound."
+                ).classes("settings-note")
 
                 if module:
                     health = self.module_health.get(module.id)
@@ -4610,31 +4577,28 @@ class DashboardUI:
                     ui.input(
                         value=str(draft["name"]),
                         on_change=partial(self.update_settings_profile, index, "name"),
-                    ).props("dense outlined").classes("config-control settings-input")
+                    ).props("dense outlined" + (" readonly" if str(draft["name"]) in self.required_profile_names(module.id) else "")).classes("config-control settings-input")
                     ui.label("ARGUMENT TEMPLATE / ONE ARGUMENT STRING").classes("field-label")
                     ui.textarea(
                         value=shlex.join(tuple(draft.get("arguments", ())))
                         if not isinstance(draft.get("arguments"), str) else str(draft["arguments"]),
-                        placeholder="-u {target} -json",
+                        placeholder=shlex.join(module.default_profile.arguments),
                         on_change=partial(self.update_settings_profile, index, "arguments"),
                     ).props("dense outlined autogrow").classes("config-control settings-input")
-                    ui.label("OUTPUT FORMAT").classes("field-label")
-                    ui.input(
-                        value=str(draft.get("output_format", "text")),
-                        on_change=partial(self.update_settings_profile, index, "output_format"),
-                    ).props("dense outlined").classes("config-control settings-input")
+
                     ui.button(
                         "REMOVE PROFILE", on_click=partial(self.delete_settings_profile, index)
-                    ).props("flat dense no-caps").classes("settings-action danger")
+                    ).props("flat dense no-caps").classes("settings-action danger").set_enabled(
+                        len(drafts) > 1 and str(draft["name"]) not in self.required_profile_names(module.id)
+                    )
+                    if str(draft["name"]) in self.required_profile_names(module.id):
+                        ui.label("Used by a multi-step module; its name is fixed, but its arguments are editable.").classes("settings-note")
 
                 with ui.element("div").classes("settings-actions editor-actions"):
                     ui.button("SAVE MODULE", icon="save", on_click=self.save_settings_module).props(
                         "flat no-caps"
                     ).classes("settings-action primary")
-                    if module:
-                        ui.button(
-                            "DELETE MODULE", icon="delete", on_click=self.confirm_delete_settings_module
-                        ).props("flat no-caps").classes("settings-action danger")
+
 
     # === END: MODULE SETTINGS ===
 

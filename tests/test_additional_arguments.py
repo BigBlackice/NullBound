@@ -28,6 +28,33 @@ def request(module_id, arguments=(), options=()):
 
 
 class AdditionalArgumentTests(unittest.TestCase):
+    def test_profile_wordlists_and_limits_use_the_same_validation_as_manual_arguments(self):
+        with TemporaryDirectory() as root:
+            words = (Path(root) / "word list.txt").resolve()
+            words.write_text("synthetic\n")
+            manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
+            for module_id, profile_args, executable in (
+                ("07", ("-w", str(words), "-recursion-depth", "3"), "ffuf"),
+                ("10", ("--password-file", str(words), "--username", "alice", "--threads", "3"), sys.executable),
+            ):
+                original = request(module_id)
+                original = replace(original, profile=replace(
+                    original.profile, arguments=(*original.profile.arguments, *profile_args),
+                ))
+                prepared = prepare_request(original)
+                self.assertEqual(prepare_request(prepared), prepared)
+                command = manager.preview_command(original, executable)
+                self.assertEqual(command.arguments[-len(profile_args):], profile_args)
+                self.assertEqual(command.arguments.count(profile_args[0]), 1)
+                if module_id == "10":
+                    self.assertEqual(dict(prepared.options)["identity"], "alice")
+                    self.assertEqual(dict(prepared.options)["password_file"], str(words))
+                invalid = replace(original, profile=replace(original.profile, arguments=(
+                    *original.profile.arguments, "--threads" if module_id == "10" else "-recursion-depth", "99",
+                )))
+                with self.assertRaises(ExecutionError):
+                    manager.preview_command(invalid, executable)
+
     def test_quotes_windows_paths_equals_and_shell_characters_remain_literal(self):
         self.assertEqual(parse_additional_arguments(
             '-w "C:\\Lists Here\\common.txt" --header="Cookie: a=b" -name \'$(echo literal); #value\''
