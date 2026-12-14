@@ -853,7 +853,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn("cursor: col-resize", stylesheet)
         self.assertIn(".app-shell .inspector-resize-handle { display: none !important; }", stylesheet)
         self.assertIn("container: launchpad-workspace / inline-size", stylesheet)
-        self.assertIn(".app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }", stylesheet)
+        self.assertIn(".app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }", stylesheet)
 
     def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
