@@ -173,6 +173,28 @@ button { font-family: inherit; }
 .brand-mark .q-img__image { object-fit: contain !important; }
 .brand-title { font-size: calc(14px * var(--font-scale)); font-weight: 700; letter-spacing: .15em; line-height: 1; }
 .brand-sub { color: var(--faint); font-size: max(10px, calc(9px * var(--font-scale))); letter-spacing: .16em; margin-top: 5px; }
+/* Keep the navigation toggle beside the workspace heading. */
+.rail-heading { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+.navigation-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  color: var(--interactive);
+  background: transparent;
+  cursor: pointer;
+}
+.navigation-toggle:focus-visible { outline: 1px solid var(--interactive); }
+.app-shell.navigation-collapsed { --navigation-width: 64px; }
+.navigation-collapsed .brand-copy,
+.navigation-collapsed .nav-item > :not(.q-icon),
+.navigation-collapsed .rail-label { display: none !important; }
+.navigation-collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
+.navigation-collapsed .nav-item { justify-content: center; padding: 0; }
+.navigation-collapsed .rail-heading { justify-content: center; }
 .rail-label { color: var(--faint); font-size: max(10px, calc(9px * var(--font-scale))); letter-spacing: .18em; padding: 8px 11px; }
 .nav-item {
   position: relative;
@@ -1392,7 +1414,7 @@ button { font-family: inherit; }
 
 /* Narrow layout: icon-only rail and inspector-first module configuration. */
 @media (max-width: 880px) {
-  .app-shell .inspector-resize-handle { display: none !important; }
+  .app-shell .inspector-resize-handle, .navigation-toggle { display: none !important; }
   .app-shell,
   .app-shell.inspector-collapsed,
   .app-shell.evidence-mode,

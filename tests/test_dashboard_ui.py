@@ -111,10 +111,49 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             restarted = ProjectWorkspace(workspace.store, restore_tabs=False)
             self.assertEqual(restarted.open_projects, [])
 
+    async def test_empty_workspaces_keep_inspector_collapse_and_expand_controls(self) -> None:
+        from nicegui import ui
+        from nicegui.client import Client
+        from nicegui.page import page
+
+        with TemporaryDirectory() as root, Client(page("/")):
+            dashboard = DashboardUI(
+                settings_store=OperatorSettingsStore(Path(root) / "settings.json"),
+                project_workspace=ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False),
+                execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
+            )
+            with ui.column() as host:
+                dashboard.shell = ui.element("div")
+                dashboard.inspector = ui.element("aside")
+                dashboard.rail = ui.element("aside")
+            dashboard.render_rail()
+            navigation_buttons = lambda: [e for e in dashboard.rail.descendants() if "navigation-toggle" in e.classes]
+            self.assertEqual(navigation_buttons()[0]._props["aria-label"], "Collapse navigation")
+            dashboard.toggle_navigation_collapsed()
+            self.assertIn("navigation-collapsed", dashboard.shell.classes)
+            self.assertEqual(navigation_buttons()[0]._props["aria-label"], "Expand navigation")
+            self.assertEqual(len(dashboard.nav_buttons), 7)
+            dashboard.toggle_navigation_collapsed()
+            self.assertNotIn("navigation-collapsed", dashboard.shell.classes)
+            for view in ("findings", "assets", "evidence", "scope", "runs"):
+                with self.subTest(view=view):
+                    dashboard.active_view = view
+                    dashboard.render_inspector()
+                    toggles = lambda: [e for e in dashboard.inspector.descendants() if "inspector-toggle" in e.classes]
+                    self.assertEqual(toggles()[0]._props["aria-label"], "Collapse details")
+                    dashboard.toggle_inspector_collapsed()
+                    self.assertIn("inspector-collapsed", dashboard.shell.classes)
+                    self.assertEqual(toggles()[0]._props["aria-label"], "Expand details")
+                    dashboard.toggle_inspector_collapsed()
+                    self.assertNotIn("inspector-collapsed", dashboard.shell.classes)
+            host.delete()
+
     async def test_settings_forms_build_with_wired_controls_and_no_density_selector(self) -> None:
         from nicegui import ui
+        from nicegui.client import Client
+        from nicegui.page import page
 
-        with TemporaryDirectory() as root:
+        with TemporaryDirectory() as root, Client(page("/")):
             settings = OperatorSettingsStore(Path(root) / "settings.json")
             workspace = ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False)
             dashboard = DashboardUI(
@@ -855,7 +894,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn(".app-shell:not(.inspector-collapsed):not(.nyi-mode) .inspector-resize-handle", stylesheet)
         self.assertNotIn(".app-shell.evidence-mode { grid-template-columns:", stylesheet)
         self.assertIn("cursor: col-resize", stylesheet)
-        self.assertIn(".app-shell .inspector-resize-handle { display: none !important; }", stylesheet)
+        self.assertIn(".app-shell .inspector-resize-handle, .navigation-toggle { display: none !important; }", stylesheet)
         self.assertIn("container: launchpad-workspace / inline-size", stylesheet)
         self.assertIn(".app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }", stylesheet)
 

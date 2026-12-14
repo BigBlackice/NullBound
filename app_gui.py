@@ -232,6 +232,7 @@ class DashboardUI:
         self.console_fullscreen = False
         self.console_wrap = True
         self.inspector_collapsed = False
+        self.navigation_collapsed = False
         self.scope_enforced = False
         self.settings_open = False
         self.settings_section = "general"
@@ -2086,6 +2087,14 @@ class DashboardUI:
         self.update_inspector_layout()
         self.render_inspector()
 
+    def toggle_navigation_collapsed(self) -> None:
+        self.navigation_collapsed = not self.navigation_collapsed
+        self.shell.classes(
+            add="navigation-collapsed" if self.navigation_collapsed else "",
+            remove="navigation-collapsed" if not self.navigation_collapsed else "",
+        )
+        self.render_rail()
+
     def update_inspector_layout(self) -> None:
         if self.inspector_collapsed:
             self.shell.classes(add="inspector-collapsed")
@@ -2115,7 +2124,13 @@ class DashboardUI:
                     ui.label("NULL//BOUND").classes("brand-title")
                     ui.label("RECON WORKSPACE").classes("brand-sub")
 
-            ui.label("WORKSPACE").classes("rail-label")
+            with ui.element("div").classes("rail-heading"):
+                ui.label("WORKSPACE").classes("rail-label")
+                with ui.element("button").classes("navigation-toggle").props(
+                    f'type=button aria-label="{"Expand" if self.navigation_collapsed else "Collapse"} navigation" '
+                    f'aria-expanded={str(not self.navigation_collapsed).lower()}'
+                ).on("click", self.toggle_navigation_collapsed):
+                    icon("chevron_right" if self.navigation_collapsed else "chevron_left")
             for icon_name, label, view_id, count in NAV_ITEMS:
                 classes = "nav-item active" if self.active_view == view_id else "nav-item"
                 with ui.element("button").classes(classes).props(
@@ -3302,13 +3317,18 @@ class DashboardUI:
 
     # === START: RIGHT INSPECTOR ===
     # Shared right inspector dispatches to the active view's selected object.
-    def render_empty_inspector(self, label: str) -> None:
+    def render_empty_inspector(self, label: str, message: str | None = None) -> None:
         with ui.element("div").classes("inspector-header"):
+            with ui.element("button").classes("inspector-toggle").props(
+                f'type=button aria-label="{"Expand" if self.inspector_collapsed else "Collapse"} details" '
+                f'aria-expanded={str(not self.inspector_collapsed).lower()}'
+            ).on("click", self.toggle_inspector_collapsed):
+                icon("chevron_left" if self.inspector_collapsed else "chevron_right")
             with ui.element("div").classes("inspector-header-copy"):
                 ui.label(label.upper()).classes("panel-number")
                 ui.label(
-                    "Open a project to view indexed records"
-                    if self.active_project is None else "No indexed records yet"
+                    message or ("Open a project to view indexed records"
+                    if self.active_project is None else "No indexed records yet")
                 ).classes("panel-title")
 
     def render_inspector(self) -> None:
@@ -3399,10 +3419,7 @@ class DashboardUI:
                     if "runs" in visible_sets else self.filtered_run_records()
                 )
                 if not records:
-                    with ui.element("div").classes("inspector-header"):
-                        with ui.element("div").classes("inspector-header-copy"):
-                            ui.label("RUNS").classes("panel-number")
-                            ui.label("No runs match the current filters").classes("panel-title")
+                    self.render_empty_inspector("Runs", "No runs match the current filters")
                     return
                 record = self._record(records, self.selected_run_id or records[0]["id"])
                 self.render_run_inspector(record)
