@@ -11,13 +11,13 @@
   function update(shell, handle, width) {
     const range = limits(shell);
     width = Math.round(Math.max(range.min, Math.min(range.max, width)));
-    shell.style.setProperty('--launchpad-inspector-width', width + 'px');
+    shell.style.setProperty('--inspector-width', width + 'px');
     handle.setAttribute('aria-valuenow', width);
     handle.setAttribute('aria-valuemax', range.max);
   }
   function separator(event) {
     const handle = event.target.closest?.('.inspector-resize-handle');
-    const shell = handle?.closest('.launchpad-mode:not(.inspector-collapsed)');
+    const shell = handle?.closest('.app-shell:not(.inspector-collapsed):not(.nyi-mode)');
     return shell && window.innerWidth > 880 ? {handle, shell} : null;
   }
   document.addEventListener('pointerdown', event => {
@@ -51,7 +51,7 @@
   document.addEventListener('pointercancel', finish);
   document.addEventListener('lostpointercapture', finish);
   function reset(target) {
-    target.shell.style.removeProperty('--launchpad-inspector-width');
+    target.shell.style.removeProperty('--inspector-width');
     target.handle.setAttribute('aria-valuenow', Math.round(target.shell.querySelector('.inspector').getBoundingClientRect().width));
     target.handle.setAttribute('aria-valuemax', limits(target.shell).max);
   }

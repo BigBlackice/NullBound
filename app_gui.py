@@ -823,7 +823,7 @@ class DashboardUI:
             self.workspace = ui.element("main").classes("workspace")
             self.inspector = ui.element("aside").classes("inspector")
             ui.element("div").classes("inspector-resize-handle").props(
-                'role=separator tabindex=0 aria-orientation=vertical aria-label="Resize module configuration" '
+                'role=separator tabindex=0 aria-orientation=vertical aria-label="Resize details panel" '
                 'aria-valuemin=300 aria-valuemax=800 aria-valuenow=350'
             )
             self.console = ui.element("section").classes("console")

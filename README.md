@@ -51,7 +51,7 @@ At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. 
 - Add exact targets, wildcards, or regex rules in **Scope**. Scope is advisory by default. Enable enforcement to block explicitly denied targets.
 - Configure proxies, wordlist folders, and the color palette in **Settings**.
 
-Drag the left edge of Launchpad's configuration panel to resize it. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
+Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
 Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
 

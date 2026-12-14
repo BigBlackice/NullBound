@@ -184,8 +184,11 @@ const assert = require('node:assert/strict');
 const listeners = {}, properties = {}, attributes = {};
 const shell = {clientWidth:1440, classList:{add(){},remove(){}},
   style:{setProperty(k,v){properties[k]=v},removeProperty(k){delete properties[k]}},
-  querySelector(selector){return {getBoundingClientRect(){return {width:selector==='.rail'?208:parseFloat(properties['--launchpad-inspector-width']||350)}}}}};
-const handle = {closest(){return shell},setAttribute(k,v){attributes[k]=v},setPointerCapture(){},hasPointerCapture(){return false}};
+  querySelector(selector){return {getBoundingClientRect(){return {width:selector==='.rail'?208:parseFloat(properties['--inspector-width']||350)}}}}};
+const handle = {closest(selector){
+  assert.equal(selector,'.app-shell:not(.inspector-collapsed):not(.nyi-mode)');
+  return shell;
+},setAttribute(k,v){attributes[k]=v},setPointerCapture(){},hasPointerCapture(){return false}};
 const target = {closest(){return handle}};
 global.window = {innerWidth:1440};
 global.document = {addEventListener(name,fn){listeners[name]=fn}};
@@ -196,19 +199,19 @@ function send(name, data={}) { listeners[name]({target, preventDefault(){}, ...d
 send('pointerdown',{button:0,pointerId:1,clientX:1090});
 send('pointermove',{pointerId:1,clientX:990});
 send('pointerup',{pointerId:1,clientX:990});
-assert.equal(properties['--launchpad-inspector-width'],'450px');
+assert.equal(properties['--inspector-width'],'450px');
 send('keydown',{key:'ArrowLeft'});
-assert.equal(properties['--launchpad-inspector-width'],'470px');
+assert.equal(properties['--inspector-width'],'470px');
 for(let i=0;i<50;i++)send('keydown',{key:'ArrowLeft'});
-assert.equal(properties['--launchpad-inspector-width'],'800px');
+assert.equal(properties['--inspector-width'],'800px');
 for(let i=0;i<50;i++)send('keydown',{key:'ArrowRight'});
-assert.equal(properties['--launchpad-inspector-width'],'300px');
+assert.equal(properties['--inspector-width'],'300px');
 send('keydown',{key:'Home'});
-assert.equal(properties['--launchpad-inspector-width'],undefined);
+assert.equal(properties['--inspector-width'],undefined);
 assert.equal(attributes['aria-valuenow'],350);
 window.innerWidth=800;
 send('keydown',{key:'ArrowLeft'});
-assert.equal(properties['--launchpad-inspector-width'],undefined);
+assert.equal(properties['--inspector-width'],undefined);
 '''
         result = subprocess.run([node, "-e", harness, str(script)], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)

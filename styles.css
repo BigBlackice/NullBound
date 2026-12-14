@@ -113,9 +113,9 @@ button { font-family: inherit; }
 /* Main application grid: navigation rail, top bar, workspace, inspector, and console. */
 .app-shell {
   --navigation-width: 208px;
-  --launchpad-inspector-default: 350px;
+  --inspector-default: 350px;
   display: grid;
-  grid-template-columns: 208px minmax(540px, 1fr) 310px;
+  grid-template-columns: var(--navigation-width) minmax(300px, 1fr) min(var(--inspector-width, var(--inspector-default)), calc(100% - var(--navigation-width) - 300px));
   grid-template-rows: 86px minmax(0, 1fr) 158px;
   height: 100dvh;
   min-height: 0;
@@ -125,15 +125,11 @@ button { font-family: inherit; }
 .app-shell.nyi-mode .workspace { grid-column: 2 / 4; }
 .app-shell.nyi-mode .inspector { display: none; }
 .app-shell.nyi-mode .console { grid-column: 2 / 4; }
-.app-shell.inspector-collapsed { grid-template-columns: 208px minmax(540px, 1fr) 36px; }
-.app-shell.launchpad-mode {
-  grid-template-columns: var(--navigation-width) minmax(300px, 1fr) min(var(--launchpad-inspector-width, var(--launchpad-inspector-default)), calc(100% - var(--navigation-width) - 300px));
-}
-.app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: var(--navigation-width) minmax(300px, 1fr) 36px; }
+.app-shell.inspector-collapsed { grid-template-columns: var(--navigation-width) minmax(300px, 1fr) 36px; }
 .app-shell.launchpad-mode .workspace { container: launchpad-workspace / inline-size; }
 .app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
 .inspector-resize-handle { display: none; }
-.app-shell.launchpad-mode:not(.inspector-collapsed) .inspector-resize-handle {
+.app-shell:not(.inspector-collapsed):not(.nyi-mode) .inspector-resize-handle {
   display: block;
   grid-column: 3;
   grid-row: 2 / 4;
@@ -146,8 +142,6 @@ button { font-family: inherit; }
 }
 .inspector-resize-handle:hover, .inspector-resize-handle:focus-visible { background: color-mix(in srgb, var(--interactive) 30%, transparent); outline: none; }
 .resizing-inspector, .resizing-inspector * { cursor: col-resize !important; user-select: none !important; }
-.app-shell.evidence-mode { grid-template-columns: 208px minmax(500px, 1fr) 440px; }
-.app-shell.evidence-mode.inspector-collapsed { grid-template-columns: 208px minmax(540px, 1fr) 36px; }
 .app-shell.console-minimized { grid-template-rows: 86px minmax(0, 1fr) 35px; }
 .app-shell.console-fullscreen .console {
   position: fixed;
@@ -1387,23 +1381,17 @@ button { font-family: inherit; }
 
 /* Compact desktop/tablet layout. */
 @media (max-width: 1180px) {
-  .app-shell { --navigation-width: 176px; --launchpad-inspector-default: 340px; }
+  .app-shell { --navigation-width: 176px; --inspector-default: 340px; }
   .brand { gap: 8px; padding-left: 0; padding-right: 0; }
   .brand-mark { width: 28px; height: 28px; flex-basis: 28px; }
   .brand-title { font-size: calc(12px * var(--font-scale)); letter-spacing: .1em; }
   .brand-sub { font-size: 10px; letter-spacing: .05em; }
-  .app-shell { grid-template-columns: 176px minmax(300px, 1fr) 300px; }
-  .app-shell.inspector-collapsed { grid-template-columns: 176px minmax(300px, 1fr) 36px; }
-  .app-shell.evidence-mode { grid-template-columns: 176px minmax(360px, 1fr) 390px; }
-  .app-shell.evidence-mode.inspector-collapsed { grid-template-columns: 176px minmax(300px, 1fr) 36px; }
   .project-stack { min-width: 380px; }
   .module-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Narrow layout: icon-only rail and inspector-first module configuration. */
 @media (max-width: 880px) {
-  .app-shell.launchpad-mode,
-  .app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
   .app-shell .inspector-resize-handle { display: none !important; }
   .app-shell,
   .app-shell.inspector-collapsed,
@@ -1474,8 +1462,6 @@ button { font-family: inherit; }
 
 /* Small-phone rail sizing. */
 @media (max-width: 620px) {
-  .app-shell.launchpad-mode,
-  .app-shell.launchpad-mode.inspector-collapsed { grid-template-columns: 58px minmax(0, 1fr); }
   .app-shell,
   .app-shell.inspector-collapsed,
   .app-shell.evidence-mode,

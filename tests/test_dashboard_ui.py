@@ -846,10 +846,14 @@ class LayoutStylesTests(TestCase):
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", compact)
         self.assertIn(".brand-mark { width: 28px; height: 28px; flex-basis: 28px; }", compact)
 
-    def test_launchpad_inspector_is_wider_resizable_and_bounded(self) -> None:
+    def test_shared_inspector_is_resizable_and_bounded(self) -> None:
         stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
-        self.assertIn("--launchpad-inspector-default: 350px", stylesheet)
-        self.assertIn("--launchpad-inspector-default: 340px", stylesheet)
+        self.assertIn("--inspector-default: 350px", stylesheet)
+        self.assertIn("--inspector-default: 340px", stylesheet)
+        shell = re.search(r"\.app-shell\s*\{([^}]+)\}", stylesheet).group(1)
+        self.assertIn("min(var(--inspector-width, var(--inspector-default))", shell)
+        self.assertIn(".app-shell:not(.inspector-collapsed):not(.nyi-mode) .inspector-resize-handle", stylesheet)
+        self.assertNotIn(".app-shell.evidence-mode { grid-template-columns:", stylesheet)
         self.assertIn("cursor: col-resize", stylesheet)
         self.assertIn(".app-shell .inspector-resize-handle { display: none !important; }", stylesheet)
         self.assertIn("container: launchpad-workspace / inline-size", stylesheet)
