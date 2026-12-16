@@ -9,7 +9,7 @@ from typing import Iterator
 
 
 DATABASE_NAME = "project.db"
-DATABASE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 2
 
 
 MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
@@ -124,6 +124,9 @@ MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
         )""",
         "CREATE INDEX relationships_source ON relationships(source_type, source_id)",
         "CREATE INDEX relationships_target ON relationships(target_type, target_id)",
+    )),
+    (2, (
+        "ALTER TABLE assets ADD COLUMN interesting INTEGER NOT NULL DEFAULT 0 CHECK(interesting IN (0, 1))",
     )),
 )
 

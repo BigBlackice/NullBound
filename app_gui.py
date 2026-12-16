@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
+from dataclasses import replace
 from functools import partial
 import json
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 
 from nicegui import events, ui
 from app_config import AppConfig
@@ -22,6 +25,7 @@ from nullbound_modules import (
     builtin_stage_profiles,
     register_stage_profiles,
 )
+from nullbound_modules.asset_handoff import asset_module_target, ffuf_batch_requests
 from nullbound_execution import (
     SECLISTS_PASSWORD_ROOT, SECLISTS_WEB_CONTENT_ROOT, ExecutionError,
     ExecutionManager, ProxyConfig, RunEvent, RunManifest, RunRequest, ToolHealth,
@@ -175,6 +179,7 @@ class DashboardUI:
         self.selected_run_id: str | None = None
         self.selected_asset_ids: set[str] = set()
         self._asset_selection_project_id: str | None = None
+        self.asset_filters = {"enriched": False, "interesting": False}
         self.asset_page_index = 0
         self.record_page_indexes = {
             "findings": 0,
@@ -418,6 +423,7 @@ class DashboardUI:
                     "technology": str(metadata.get("technology", "—")),
                     "provenance": run_ids or sources,
                     "notes": str(metadata.get("notes", "")),
+                    "interesting": "INTERESTING" if asset.interesting else "",
                 })
             return tuple(records)
 
@@ -427,6 +433,14 @@ class DashboardUI:
         records = self._filter_records_by_scope(
             self.asset_records(), self._scope_filter_state("assets")
         )
+        filters = getattr(self, "asset_filters", {})
+        if filters.get("enriched"):
+            records = tuple(record for record in records if all(
+                str(record.get(key) or "").strip() not in {"", "—", "-", "None", "null", "[]", "{}"}
+                for key in ("type", "name", "address", "ports", "scope", "source")
+            ))
+        if filters.get("interesting"):
+            records = tuple(record for record in records if record.get("interesting"))
         query = self.search_query.strip().casefold()
         if query:
             records = tuple(
@@ -1204,6 +1218,71 @@ class DashboardUI:
     def add_selected_assets_to_scope(self) -> None:
         self.add_assets_to_scope(tuple(self.selected_asset_ids))
 
+    def _asset_action_ids(self, asset_id: str | None = None) -> tuple[str, ...]:
+        if asset_id is not None and asset_id not in self.selected_asset_ids:
+            return (asset_id,)
+        return tuple(sorted(self.selected_asset_ids))
+
+    def render_asset_actions(self, asset_id: str | None = None) -> None:
+        for adapter, label in (("nmap", "Nmap"), ("ffuf", "FFUF")):
+            ui.menu_item(f"SEND TO {label}", partial(self.send_assets_to_module, adapter, asset_id))
+        ui.menu_item("MARK INTERESTING", partial(self.set_assets_interesting, True, asset_id))
+        ui.menu_item("REMOVE INTERESTING", partial(self.set_assets_interesting, False, asset_id))
+
+    def send_assets_to_module(self, adapter: str, asset_id: str | None = None) -> None:
+        if adapter not in {"nmap", "ffuf"}:
+            return
+        module = next((item for item in self.module_catalog.modules if item.adapter == adapter), None)
+        if module is None:
+            ui.notify("This module is unavailable", type="warning")
+            return
+        selected = set(self._asset_action_ids(asset_id))
+        targets: dict[str, Target] = {}
+        skipped = 0
+        for record in self.asset_records():
+            if record["id"] not in selected:
+                continue
+            try:
+                target = asset_module_target(record, adapter)
+            except (ScopeValidationError, ValueError):
+                skipped += 1
+                continue
+            targets.setdefault(target.normalized, target)
+        if not targets:
+            ui.notify(
+                "Select HTTP/S URL assets for FFUF" if adapter == "ffuf"
+                else "Select domain, IP, CIDR, or URL assets for Nmap",
+                type="warning",
+            )
+            return
+        self.direct_targets[module.id] = "\n".join(targets)
+        self.target_modes[module.id] = "direct"
+        self.selected_module_id = module.id
+        self.inspector_collapsed = False
+        self.update_inspector_layout()
+        if skipped:
+            ui.notify(f"Skipped {skipped} incompatible asset(s)", type="warning")
+        self.navigate("launchpad")
+
+    def set_assets_interesting(self, interesting: bool, asset_id: str | None = None) -> None:
+        with self._client or ui.context.client:
+            store = self.active_evidence_store()
+            if store is None:
+                ui.notify("Open a project before labeling assets", type="warning")
+                return
+            try:
+                count = store.set_assets_interesting(self._asset_action_ids(asset_id), interesting)
+            except (KeyError, ValueError, OSError, sqlite3.Error) as error:
+                ui.notify(f"Could not label assets: {error}", type="negative")
+                return
+            self._invalidate_project_record_cache("assets")
+            self.refresh_asset_results()
+            self.render_inspector()
+            ui.notify(
+                f"{count} asset(s) marked Interesting" if interesting else f"Interesting label removed from {count} asset(s)",
+                type="positive",
+            )
+
     def _sync_active_scope(self) -> None:
         project = self.active_project
         if project is None:
@@ -1375,6 +1454,11 @@ class DashboardUI:
                     executable = adapter.resolve_executable(request)
                 except ExecutionError:
                     executable = module.path
+                if module.adapter == "ffuf" and len(selection.targets) > 1:
+                    request = replace(request, context=replace(request.context, selection=replace(
+                        selection, targets=selection.targets[:1],
+                    )))
+                    ui.label(f"{target_count} targets / first FFUF command shown; review all before launch").classes("field-help")
                 command = self.execution_manager.preview_command(request, executable)
                 ui.label(shlex.join(command.argv)).classes("command-argument")
             except (ExecutionError, ScopeValidationError, KeyError, ValueError) as error:
@@ -1633,6 +1717,9 @@ class DashboardUI:
                 proxy=self.proxy_config(),
                 additional_arguments=parse_additional_arguments(self.additional_arguments.get(module.id, "")),
             )
+            if module.adapter == "ffuf" and len(selection.targets) > 1:
+                self.review_ffuf_batch(request, project.path if project else None)
+                return
             run = await self.execution_manager.start(request, project.path if project else None)
         except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
             ui.notify(str(error), type="negative")
@@ -1642,6 +1729,83 @@ class DashboardUI:
         if module.id in self.attack_confirmations:
             self.attack_confirmations[module.id] = False
         ui.notify(f"Started {run.id}", type="positive")
+
+    def review_ffuf_batch(self, request: RunRequest, project_path: Path | None) -> None:
+        requests = ffuf_batch_requests(request)
+        adapter = self.execution_manager.adapters.get("ffuf")
+        try:
+            executable = adapter.resolve_executable(requests[0])
+        except ExecutionError:
+            executable = request.module.path
+        command = self.execution_manager.preview_command(requests[0], executable)
+        # A page-owned dialog survives inspector and action-menu redraws.
+        with self._client or ui.context.client:
+            with ui.dialog().classes("project-dialog") as dialog:
+                with ui.card().classes("project-modal asset-batch-modal"):
+                    ui.label("Review FFUF runs").classes("settings-title")
+                    ui.label(
+                        f"{len(requests)} runs / {request.context.project_name or 'Session only'} / "
+                        f"{request.profile.name} / up to {self.execution_manager.max_concurrent} concurrent runs"
+                    ).classes("settings-section-copy")
+                    ui.label(
+                        f"Scope enforcement {'ON' if request.context.scope_enforced else 'OFF (advisory)'} / "
+                        f"Proxy: {request.proxy.url if request.proxy else 'off'}"
+                    ).classes("settings-section-copy")
+                    ui.textarea(value="\n".join(item.context.selection.targets[0].normalized for item in requests)).props(
+                        'readonly outlined rows=5 aria-label="Reviewed FFUF targets"'
+                    ).classes("config-control")
+                    preview = ui.label(shlex.join(command.argv)).classes("workflow-command-text")
+
+                    def show_command(event: events.ValueChangeEventArguments) -> None:
+                        command = self.execution_manager.preview_command(requests[int(event.value)], executable)
+                        preview.set_text(shlex.join(command.argv))
+
+                    ui.select(
+                        {index: item.context.selection.targets[0].normalized for index, item in enumerate(requests)},
+                        value=0, on_change=show_command,
+                    ).props('outlined dense aria-label="Preview target command"').classes("config-control")
+                    with ui.element("div").classes("settings-actions"):
+                        confirm = ui.button(f"START {len(requests)} RUNS").props("flat no-caps").classes("settings-action primary")
+                        confirm.on("click", partial(self.start_ffuf_batch, requests, project_path, dialog, confirm))
+                        ui.button("CANCEL", on_click=dialog.close).props("flat no-caps").classes("settings-action")
+            dialog.on("hide", dialog.delete)
+            dialog.open()
+
+    async def start_ffuf_batch(
+        self, requests: tuple[RunRequest, ...], project_path: Path | None, dialog: ui.dialog, confirm: ui.button,
+    ) -> None:
+        with self._client or ui.context.client:
+            if not confirm.enabled:
+                return
+            confirm.disable()
+            dialog.close()
+            started = 0
+            last_run = None
+            try:
+                # Command previews touch the filesystem; keep large reviews off the UI thread.
+                for request in requests:
+                    await asyncio.to_thread(self.execution_manager.preview_command, request, request.module.path)
+                project = self.active_project
+                context = requests[0].context
+                if context.project_id != (project.id if project else None) or context.scope_enforced != self.scope_enforced:
+                    raise ScopeValidationError("Execution context changed; review the batch again")
+                rules = ScopeStore(project_path).load().rules if project_path else ()
+                targets = tuple(item.context.selection.targets[0] for item in requests)
+                blocked = tuple(item for item in evaluate_targets(targets, rules, enforce=context.scope_enforced) if not item.launch_allowed)
+                if blocked:
+                    raise ScopeValidationError(f"Scope enforcement blocked {len(blocked)} target(s); review the batch again")
+                for request in requests:
+                    run = await self.execution_manager.start(request, project_path)
+                    started += 1
+                    last_run = run
+            except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
+                dialog.close()
+                ui.notify(f"FFUF batch stopped after {started} run(s): {error}", type="negative")
+                return
+            finally:
+                if last_run is not None:
+                    self._activate_run(last_run)
+            ui.notify(f"Submitted {started} FFUF runs; follow them in Runs", type="positive")
 
     def _activate_run(self, run: RunManifest) -> None:
         if self._run_unsubscribe:
@@ -1672,124 +1836,128 @@ class DashboardUI:
         )
 
     async def launch_web_discovery(self) -> None:
-        if self.web_discovery_running:
-            ui.notify("Web Discovery is already running", type="warning")
-            return
-        project = self.active_project
-        if project is None:
-            ui.notify("Open a project before launching Web Discovery", type="negative")
-            return
-        try:
-            document = ScopeStore(project.path).load()
-            seeds = self.web_discovery_module.scope_seeds(
-                document.rules, self.selected_discovery_scope_ids
-            )
-            timeout_text = self.web_discovery_timeout.strip()
-            timeout_seconds = int(timeout_text) if timeout_text else None
-            if timeout_seconds is not None and timeout_seconds < 1:
-                raise ValueError("per-stage timeout must be a positive number of seconds")
-        except (ScopeValidationError, ValueError) as error:
-            ui.notify(str(error), type="negative")
-            return
+        # Inspector redraws can delete the launch button's original slot.
+        with self._client or nullcontext():
+            if self.web_discovery_running:
+                ui.notify("Web Discovery is already running", type="warning")
+                return
+            project = self.active_project
+            if project is None:
+                ui.notify("Open a project before launching Web Discovery", type="negative")
+                return
+            try:
+                document = ScopeStore(project.path).load()
+                seeds = self.web_discovery_module.scope_seeds(
+                    document.rules, self.selected_discovery_scope_ids
+                )
+                timeout_text = self.web_discovery_timeout.strip()
+                timeout_seconds = int(timeout_text) if timeout_text else None
+                if timeout_seconds is not None and timeout_seconds < 1:
+                    raise ValueError("per-stage timeout must be a positive number of seconds")
+            except (ScopeValidationError, ValueError) as error:
+                ui.notify(str(error), type="negative")
+                return
 
-        self.web_discovery_running = True
-        launch_button = getattr(self, "web_discovery_launch_button", None)
-        if launch_button is not None:
-            launch_button.disable()
-        try:
-            result = await self.web_discovery_module.run(
-                seeds,
-                project_id=project.id,
-                project_name=project.name,
-                project_path=project.path,
-                scope_rules=document.rules,
-                scope_enforced=self.scope_enforced,
-                profile_id=self.selected_discovery_profile_id,
-                timeout_seconds=timeout_seconds,
-                proxy=self.proxy_config(),
-                on_stage_started=self._activate_discovery_stage,
-            )
-        except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
-            ui.notify(str(error), type="negative")
-            return
-        finally:
-            self.web_discovery_running = False
-            if self.active_view == "launchpad" and self.selected_module_id == WEB_DISCOVERY_ID:
-                self.render_inspector()
+            self.web_discovery_running = True
+            launch_button = getattr(self, "web_discovery_launch_button", None)
+            if launch_button is not None:
+                launch_button.disable()
+            try:
+                result = await self.web_discovery_module.run(
+                    seeds,
+                    project_id=project.id,
+                    project_name=project.name,
+                    project_path=project.path,
+                    scope_rules=document.rules,
+                    scope_enforced=self.scope_enforced,
+                    profile_id=self.selected_discovery_profile_id,
+                    timeout_seconds=timeout_seconds,
+                    proxy=self.proxy_config(),
+                    on_stage_started=self._activate_discovery_stage,
+                )
+            except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
+                ui.notify(str(error), type="negative")
+                return
+            finally:
+                self.web_discovery_running = False
+                if self.active_view == "launchpad" and self.selected_module_id == WEB_DISCOVERY_ID:
+                    self.render_inspector()
 
-        ui.notify(
-            "Web Discovery completed: "
-            f"{result.discovered_domains} discovered, "
-            f"{result.resolved_hosts} resolved, "
-            f"{result.live_web_services} live web services"
-            + (f", {result.excluded_targets} excluded by scope" if result.excluded_targets else ""),
-            type="positive",
-        )
+            ui.notify(
+                "Web Discovery completed: "
+                f"{result.discovered_domains} discovered, "
+                f"{result.resolved_hosts} resolved, "
+                f"{result.live_web_services} live web services"
+                + (f", {result.excluded_targets} excluded by scope" if result.excluded_targets else ""),
+                type="positive",
+            )
 
     async def launch_web_enumeration(self) -> None:
-        if self.web_enumeration_running:
-            ui.notify("Web Enumeration is already running", type="warning")
-            return
-        project = self.active_project
-        store = self.active_evidence_store()
-        scope_id = self.selected_enumeration_scope_id
-        if project is None or store is None:
-            ui.notify("Open a project before launching Web Enumeration", type="negative")
-            return
-        if not scope_id:
-            ui.notify("Select a scope item before launching Web Enumeration", type="negative")
-            return
-        try:
-            timeout_text = self.web_enumeration_timeout.strip()
-            timeout_seconds = int(timeout_text) if timeout_text else None
-            if timeout_seconds is not None and timeout_seconds < 1:
-                raise ValueError("per-stage timeout must be a positive number of seconds")
-            chain = self.web_enumeration_module.get_chain(
-                self.selected_enumeration_chain_id
-            )
-            uses_ffuf = any(stage.module_id == "07" for stage in chain.stages)
-            recursion_depth = int(self.web_enumeration_depth or "2") if uses_ffuf else 2
-            if uses_ffuf and not 1 <= recursion_depth <= 10:
-                raise ValueError("ffuf recursion depth must be from 1 to 10")
-            scope_rules = ScopeStore(project.path).load().rules
-        except (ScopeValidationError, ValueError) as error:
-            ui.notify(str(error), type="negative")
-            return
+        # Inspector redraws can delete the launch button's original slot.
+        with self._client or nullcontext():
+            if self.web_enumeration_running:
+                ui.notify("Web Enumeration is already running", type="warning")
+                return
+            project = self.active_project
+            store = self.active_evidence_store()
+            scope_id = self.selected_enumeration_scope_id
+            if project is None or store is None:
+                ui.notify("Open a project before launching Web Enumeration", type="negative")
+                return
+            if not scope_id:
+                ui.notify("Select a scope item before launching Web Enumeration", type="negative")
+                return
+            try:
+                timeout_text = self.web_enumeration_timeout.strip()
+                timeout_seconds = int(timeout_text) if timeout_text else None
+                if timeout_seconds is not None and timeout_seconds < 1:
+                    raise ValueError("per-stage timeout must be a positive number of seconds")
+                chain = self.web_enumeration_module.get_chain(
+                    self.selected_enumeration_chain_id
+                )
+                uses_ffuf = any(stage.module_id == "07" for stage in chain.stages)
+                recursion_depth = int(self.web_enumeration_depth or "2") if uses_ffuf else 2
+                if uses_ffuf and not 1 <= recursion_depth <= 10:
+                    raise ValueError("ffuf recursion depth must be from 1 to 10")
+                scope_rules = ScopeStore(project.path).load().rules
+            except (ScopeValidationError, ValueError) as error:
+                ui.notify(str(error), type="negative")
+                return
 
-        self.web_enumeration_running = True
-        launch_button = getattr(self, "web_enumeration_launch_button", None)
-        if launch_button is not None:
-            launch_button.disable()
-        try:
-            result = await self.web_enumeration_module.run(
-                store,
-                scope_id,
-                self.selected_enumeration_chain_id,
-                project_id=project.id,
-                project_name=project.name,
-                project_path=project.path,
-                scope_rules=scope_rules,
-                scope_enforced=self.scope_enforced,
-                timeout_seconds=timeout_seconds,
-                proxy=self.proxy_config(),
-                wordlist=self.web_enumeration_wordlist,
-                recursion_depth=recursion_depth,
-                on_stage_started=self._activate_enumeration_stage,
-            )
-        except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
-            ui.notify(str(error), type="negative")
-            return
-        finally:
-            self.web_enumeration_running = False
-            if self.active_view == "launchpad" and self.selected_module_id == WEB_ENUMERATION_ID:
-                self.render_inspector()
+            self.web_enumeration_running = True
+            launch_button = getattr(self, "web_enumeration_launch_button", None)
+            if launch_button is not None:
+                launch_button.disable()
+            try:
+                result = await self.web_enumeration_module.run(
+                    store,
+                    scope_id,
+                    self.selected_enumeration_chain_id,
+                    project_id=project.id,
+                    project_name=project.name,
+                    project_path=project.path,
+                    scope_rules=scope_rules,
+                    scope_enforced=self.scope_enforced,
+                    timeout_seconds=timeout_seconds,
+                    proxy=self.proxy_config(),
+                    wordlist=self.web_enumeration_wordlist,
+                    recursion_depth=recursion_depth,
+                    on_stage_started=self._activate_enumeration_stage,
+                )
+            except (ExecutionError, OSError, ScopeValidationError, KeyError, ValueError) as error:
+                ui.notify(str(error), type="negative")
+                return
+            finally:
+                self.web_enumeration_running = False
+                if self.active_view == "launchpad" and self.selected_module_id == WEB_ENUMERATION_ID:
+                    self.render_inspector()
 
-        ui.notify(
-            f"Web Enumeration completed: {result.target_count} assets across "
-            f"{len(result.runs)} runs"
-            + (f", {result.omitted_count} excluded by scope" if result.omitted_count else ""),
-            type="positive",
-        )
+            ui.notify(
+                f"Web Enumeration completed: {result.target_count} assets across "
+                f"{len(result.runs)} runs"
+                + (f", {result.omitted_count} excluded by scope" if result.omitted_count else ""),
+                type="positive",
+            )
 
     def handle_run_event(self, event: RunEvent) -> None:
         """Route a background run event through the owning page context."""
@@ -2525,6 +2693,16 @@ class DashboardUI:
 
         with ui.element("div").classes("asset-controls"):
             self.render_scope_state_filter("assets", "asset-scope-filter")
+            with ui.button(icon="filter_alt").props(
+                'flat dense aria-label="Filter assets"'
+            ).classes("asset-action-button") as self.asset_filter_button:
+                with ui.menu().classes("asset-filter-menu"):
+                    for key, label in (("enriched", "Enriched"), ("interesting", "Interesting")):
+                        ui.checkbox(
+                            label, value=self.asset_filters[key],
+                            on_change=partial(self.set_asset_filter, key),
+                        ).props("dense").classes("setting-check")
+            self.asset_filter_button.props(f'aria-pressed={str(any(self.asset_filters.values())).lower()}')
             with ui.element("div").classes("asset-pagination"):
                 self.asset_prev_button = ui.button(
                     icon="chevron_left", on_click=partial(self.change_asset_page, -1)
@@ -2543,6 +2721,7 @@ class DashboardUI:
             ).classes("asset-action-button") as self.asset_action_button:
                 with ui.menu().classes("asset-action-menu"):
                     ui.menu_item("ADD SELECTED TO SCOPE", self.add_selected_assets_to_scope)
+                    self.render_asset_actions()
                     ui.menu_item("CLEAR SELECTION", self.clear_asset_selection)
         self.assets_result_host = ui.element("div").classes("asset-results")
         self.refresh_asset_results(records)
@@ -2568,13 +2747,20 @@ class DashboardUI:
 
     def toggle_visible_asset_selection(self, event: events.ValueChangeEventArguments) -> None:
         visible_ids = {
-            record["id"] for record in getattr(self, "_visible_asset_records", ())
+            record["id"] for record in self.filtered_asset_records()
         }
         if event.value:
             self.selected_asset_ids.update(visible_ids)
         else:
             self.selected_asset_ids.difference_update(visible_ids)
         self.refresh_asset_results()
+
+    def set_asset_filter(self, name: str, event: events.ValueChangeEventArguments) -> None:
+        self.asset_filters[name] = bool(event.value)
+        self.asset_page_index = 0
+        self.asset_filter_button.props(f'aria-pressed={str(any(self.asset_filters.values())).lower()}')
+        self.refresh_asset_results()
+        self.render_inspector()
 
     def toggle_asset_selection_from_menu(self, asset_id: str) -> None:
         if asset_id in self.selected_asset_ids:
@@ -2639,6 +2825,7 @@ class DashboardUI:
         )
         self._visible_asset_records = visible_records
         visible_ids = {record["id"] for record in visible_records}
+        filtered_ids = {record["id"] for record in filtered_records}
         if self.selected_asset_id not in visible_ids:
             self.selected_asset_id = visible_records[0]["id"] if visible_records else None
         self.update_workspace_breadcrumb()
@@ -2667,12 +2854,15 @@ class DashboardUI:
         with self.assets_result_host:
             with ui.element("section").classes("record-table assets-table"):
                 with ui.element("div").classes("record-row record-header"):
-                    ui.checkbox(
-                        value=bool(visible_ids and visible_ids <= self.selected_asset_ids),
+                    select_all = ui.checkbox(
+                        value=(True if filtered_ids and filtered_ids <= self.selected_asset_ids
+                               else None if filtered_ids & self.selected_asset_ids else False),
                         on_change=self.toggle_visible_asset_selection,
-                    ).props("dense aria-label=Select-all-visible-assets").classes(
+                    ).props('dense aria-label="Select all matching assets, including other pages"').classes(
                         "record-cell asset-select-cell"
                     )
+                    if not filtered_ids:
+                        select_all.disable()
                     for key, label in (
                         ("type", "TYPE"), ("name", "ASSET"), ("address", "ADDRESS"),
                         ("ports", "PORTS"), ("scope", "SCOPE"), ("source", "SOURCE"),
@@ -2702,6 +2892,8 @@ class DashboardUI:
                         with ui.element("div").classes("record-cell record-name record-primary"):
                             ui.label(record["name"]).classes("record-primary-value")
                             ui.label(record["id"]).classes("record-id")
+                            if record.get("interesting"):
+                                ui.label("INTERESTING").classes("asset-interesting-label")
                         ui.label(record["address"]).classes("record-cell record-address")
                         ui.label(record["ports"]).classes("record-cell record-ports")
                         ui.label(record["scope"]).classes("record-cell record-scope")
@@ -2721,6 +2913,7 @@ class DashboardUI:
                             )
                             if record["scope_rule"] or not scope_target_supported:
                                 add_item.disable()
+                            self.render_asset_actions(record["id"])
                             ui.menu_item(
                                 "DESELECT" if record["id"] in self.selected_asset_ids else "SELECT",
                                 partial(self.toggle_asset_selection_from_menu, record["id"]),

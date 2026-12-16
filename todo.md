@@ -220,6 +220,10 @@ The persistent shell should include:
 - [x] Drive Assets from normalized project records with live filtering through the
   global top-bar search, multi-row selection/actions, and per-row context actions
   for adding supported assets to scope.
+- [x] Add Nmap/FFUF handoffs to both asset action menus, with explicit review
+  before a multi-URL FFUF batch. Persist removable Interesting labels, add
+  checkbox filters for Enriched and Interesting, and select all matching assets
+  across pages without rendering the entire result set.
 - [x] Add the shared tri-state scope filter to Assets, Findings, and Runs: all
   records, in-scope only, or out-of-scope only. Findings inherit their linked
   asset's status; Runs evaluate all recorded targets against the active project's

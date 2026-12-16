@@ -124,6 +124,7 @@ class AssetRecord:
     first_seen_at: str
     last_seen_at: str
     metadata: Mapping[str, object] = field(default_factory=dict)
+    interesting: bool = False
 
 
 @dataclass(frozen=True, slots=True)

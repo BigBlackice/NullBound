@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from pathlib import Path
 import re
@@ -11,9 +12,10 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
+from nullbound_modules import WEB_DISCOVERY_ID, WEB_ENUMERATION_ID
 from nullbound_evidence import FindingState
 from settings.app_settings import OperatorSettingsStore
-from nullbound_execution import ExecutionManager, RunStore
+from nullbound_execution import ExecutionError, ExecutionManager, RunStore
 from nullbound_projects import ProjectStore, ProjectWorkspace
 from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
 
@@ -60,6 +62,63 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             extra.set_value('--output=elsewhere.jsonl')
             self.assertTrue(any("managed by NullBound" in element.text for element in dashboard.command_preview_host.descendants() if isinstance(element, ui.label)))
             host.delete()
+
+    async def test_workflow_notifications_survive_deleted_launch_slot(self) -> None:
+        from nicegui import ui
+        from nicegui.client import Client
+        from nicegui.page import page
+
+        with TemporaryDirectory() as root, Client(page("/")) as client:
+            dashboard = DashboardUI(
+                settings_store=OperatorSettingsStore(Path(root) / "settings.json"),
+                project_workspace=ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False),
+                execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
+            )
+            dashboard.project_workspace.create("Context regression")
+            dashboard._client = client
+            dashboard.proxy_config = Mock(return_value=None)
+            dashboard.active_evidence_store = Mock(return_value=object())
+            dashboard.selected_enumeration_scope_id = "SC-0001"
+            dashboard._activate_run = Mock(side_effect=lambda run: self.assertIs(ui.context.client, client))
+            dashboard.render_inspector = Mock(side_effect=lambda: self.assertIs(ui.context.client, client))
+            result = SimpleNamespace(
+                discovered_domains=2, resolved_hosts=2, live_web_services=1,
+                excluded_targets=0, target_count=2, runs=(), omitted_count=0,
+            )
+            for workflow in ("discovery", "enumeration"):
+                for fail in (False, True):
+                    with self.subTest(workflow=workflow, fail=fail):
+                        dashboard.selected_module_id = WEB_DISCOVERY_ID if workflow == "discovery" else WEB_ENUMERATION_ID
+                        dashboard.render_inspector.reset_mock()
+                        with ui.column() as host:
+                            source = ui.column()
+
+                        async def fake_run(*args, **kwargs):
+                            host.clear()
+                            await asyncio.sleep(0)
+                            callback = kwargs["on_stage_started"]
+                            callback(1, 2, SimpleNamespace(module_bin="first"))
+                            callback(2, 2, SimpleNamespace(module_bin="second"))
+                            if fail:
+                                raise ExecutionError("fixture failure")
+                            return result
+
+                        module = Mock()
+                        module.scope_seeds.return_value = ()
+                        module.get_chain.return_value = SimpleNamespace(stages=())
+                        module.run = fake_run
+                        setattr(dashboard, f"web_{workflow}_module", module)
+                        with source, patch("app_gui.ui.notify", wraps=ui.notify) as notify:
+                            await getattr(dashboard, f"launch_web_{workflow}")()
+                        self.assertTrue(source.is_deleted)
+                        self.assertFalse(getattr(dashboard, f"web_{workflow}_running"))
+                        self.assertEqual(notify.call_count, 3)
+                        dashboard.render_inspector.assert_called_once()
+                        if fail:
+                            self.assertEqual(notify.call_args.args[0], "fixture failure")
+                        else:
+                            self.assertIn("completed", notify.call_args.args[0])
+                        host.delete()
 
     async def test_runtime_changes_persist_and_apply_without_restart(self) -> None:
         with TemporaryDirectory() as root:

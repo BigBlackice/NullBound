@@ -958,6 +958,22 @@ class EvidenceStore:
             ).fetchall()
         return tuple(self._finding(row) for row in rows)
 
+    def set_assets_interesting(self, asset_ids: tuple[str, ...], interesting: bool) -> int:
+        """Save an operator label atomically, independently of imported metadata."""
+        if type(interesting) is not bool:
+            raise ValueError("interesting must be true or false")
+        identifiers = tuple(dict.fromkeys(asset_ids))
+        if not identifiers:
+            return 0
+        with self.database.transaction() as connection:
+            cursor = connection.executemany(
+                "UPDATE assets SET interesting = ? WHERE id = ?",
+                ((int(interesting), asset_id) for asset_id in identifiers),
+            )
+            if cursor.rowcount != len(identifiers):
+                raise KeyError("one or more selected assets no longer exist")
+        return len(identifiers)
+
     def set_finding_state(
         self,
         finding_id: str,
@@ -1068,6 +1084,7 @@ class EvidenceStore:
             review_required=bool(row["review_required"]), matched_rule_id=row["matched_rule_id"],
             first_seen_at=row["first_seen_at"], last_seen_at=row["last_seen_at"],
             metadata=_decoded(row["metadata_json"]),
+            interesting=bool(row["interesting"]),
         )
 
     @staticmethod

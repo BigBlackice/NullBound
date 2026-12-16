@@ -51,6 +51,10 @@ At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. 
 - Add exact targets, wildcards, or regex rules in **Scope**. Scope is advisory by default. Enable enforcement to block explicitly denied targets.
 - Configure proxies, wordlist folders, and the color palette in **Settings**.
 
+In **Assets**, use **Actions** or right-click a row to send targets to Nmap or FFUF, or mark them **Interesting** for follow-up. Nmap accepts network targets; URL assets use their hostname. FFUF accepts HTTP/S URL assets and asks you to review multiple URLs before creating one run per URL. Review the profile and arguments in Launchpad first.
+
+The funnel button filters for **Enriched** (all six asset columns have values) and **Interesting** assets. Both filters work alongside search and scope. The table's header checkbox selects all matching assets across pages. Interesting labels are saved in the project; removing the label does not remove evidence.
+
 Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
 Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.

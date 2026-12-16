@@ -1,0 +1,323 @@
+"""Asset labels, filtered selection, and reviewed module handoffs."""
+
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from nicegui import ui
+from nicegui.client import Client
+from nicegui.page import page
+
+from app_gui import ASSET_PAGE_SIZE, DashboardUI
+from nullbound_evidence import AssetKind, EvidenceStore, ParsedRecord, normalize_record
+from nullbound_evidence.database import MIGRATIONS, ProjectDatabase
+from nullbound_execution import ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
+from nullbound_modules.asset_handoff import asset_module_target, ffuf_batch_requests
+from nullbound_projects import ProjectStore, ProjectWorkspace
+from nullbound_scope import ExecutionContext, ScopeDocument, ScopeStatus, ScopeStore, ScopeValidationError, Target, TargetSelection
+from recon_modules import load_default_catalog
+from settings.app_settings import OperatorSettingsStore
+
+
+class AssetLabelTests(unittest.TestCase):
+    def test_version_one_project_is_migrated_without_losing_asset_data(self):
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            database = ProjectDatabase(path)
+            with closing(sqlite3.connect(database.path)) as connection, connection:
+                for statement in MIGRATIONS[0][1]:
+                    connection.execute(statement)
+                connection.execute("PRAGMA user_version = 1")
+                connection.execute(
+                    "INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ("AS-OLD", "domain", "Example.com", "example.com", 1, "[]", "Example.com",
+                     "unmatched", "unknown", 1, None, '{"notes":"keep me"}', "first", "last"),
+                )
+            store = EvidenceStore(path)
+            asset = store.get_asset("AS-OLD")
+            self.assertFalse(asset.interesting)
+            self.assertEqual(asset.metadata, {"notes": "keep me"})
+            self.assertEqual((asset.original_value, asset.first_seen_at, asset.last_seen_at), ("Example.com", "first", "last"))
+            store.set_assets_interesting((asset.id,), True)
+            self.assertTrue(EvidenceStore(path).get_asset(asset.id).interesting)
+
+    def test_labels_survive_ingestion_and_failed_bulk_updates_roll_back(self):
+        with TemporaryDirectory() as root:
+            store = EvidenceStore(Path(root))
+            record = normalize_record(ParsedRecord(AssetKind.DOMAIN, "example.com", "fixture", metadata={"notes": "keep"}))
+            asset, _, _, _ = store.put_asset(record, ScopeDocument())
+            self.assertEqual(store.set_assets_interesting((asset.id, asset.id), True), 1)
+            store.put_asset(replace(record, source="another", metadata={"interesting": False}), ScopeDocument())
+            self.assertTrue(EvidenceStore(Path(root)).get_asset(asset.id).interesting)
+            self.assertEqual(store.get_asset(asset.id).metadata, {"notes": "keep"})
+            with self.assertRaises(KeyError):
+                store.set_assets_interesting((asset.id, "missing"), False)
+            self.assertTrue(store.get_asset(asset.id).interesting)
+            store.set_assets_interesting((asset.id,), False)
+            self.assertFalse(store.get_asset(asset.id).interesting)
+            with self.assertRaises(ValueError):
+                store.set_assets_interesting((asset.id,), "true")
+            self.assertEqual(store.set_assets_interesting((), True), 0)
+
+
+class HandoffTargetTests(unittest.TestCase):
+    def test_network_target_conversion_does_not_invent_schemes_or_pass_url_paths_to_nmap(self):
+        cases = (
+            ("domain", "example.com", "nmap", "example.com"),
+            ("host", "192.0.2.1", "nmap", "192.0.2.1"),
+            ("ipv6", "2001:db8::1", "nmap", "2001:db8::1"),
+            ("cidr", "192.0.2.0/24", "nmap", "192.0.2.0/24"),
+            ("url", "https://example.com:8443/path?q=1", "nmap", "example.com"),
+            ("url", "https://[2001:db8::1]:8443/path", "nmap", "2001:db8::1"),
+            ("url", "https://example.com:8443/path", "ffuf", "https://example.com:8443/path"),
+        )
+        for kind, value, adapter, expected in cases:
+            with self.subTest(kind=kind, value=value, adapter=adapter):
+                self.assertEqual(asset_module_target({"target_kind": kind, "normalized": value}, adapter).normalized, expected)
+        for kind, value, adapter in (
+            ("domain", "example.com", "ffuf"), ("email", "user@example.com", "nmap"),
+            ("service", "tcp://192.0.2.1:443", "nmap"), ("domain", "*.example.com", "nmap"),
+            ("url", "https://*.example.com/", "ffuf"), ("url", "https://-bad/", "nmap"),
+        ):
+            with self.subTest(kind=kind, value=value, adapter=adapter), self.assertRaises((ScopeValidationError, ValueError)):
+                asset_module_target({"target_kind": kind, "normalized": value}, adapter)
+
+    def test_ffuf_requests_deduplicate_urls_and_preserve_reviewed_settings(self):
+        module = next(item for item in load_default_catalog().modules if item.adapter == "ffuf")
+        request = RunRequest(
+            module, module.default_profile,
+            ExecutionContext(TargetSelection.direct(Target.parse(value) for value in (
+                "https://example.com/one", "https://example.com/two", "https://example.com/one",
+            )), project_id="P-1", project_name="Test", scope_enforced=True),
+            options=(("wordlist", "/tmp/reviewed.txt"),), additional_arguments=("-t", "2"),
+            proxy=ProxyConfig("http", "127.0.0.1", 8080),
+        )
+        requests = ffuf_batch_requests(request)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual([item.context.selection.targets[0].normalized for item in requests], ["https://example.com/one", "https://example.com/two"])
+        for item in requests:
+            self.assertEqual(len(item.context.selection.targets), 1)
+            self.assertEqual((item.module, item.profile, item.proxy, item.options, item.additional_arguments),
+                             (request.module, request.profile, request.proxy, request.options, request.additional_arguments))
+            self.assertTrue(item.context.scope_enforced)
+            self.assertEqual(item.context.project_id, "P-1")
+        with self.assertRaises(ScopeValidationError):
+            ffuf_batch_requests(replace(request, context=ExecutionContext(TargetSelection.direct((Target.parse("example.com"),)))))
+
+
+class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.client = Client(page("/asset-actions"))
+        self.dashboard = DashboardUI(
+            settings_store=OperatorSettingsStore(self.root / "settings.json"),
+            project_workspace=ProjectWorkspace(ProjectStore(self.root / "projects"), restore_tabs=False),
+            execution_manager=ExecutionManager(store=RunStore(self.root / "runs")),
+        )
+        self.project = self.dashboard.project_workspace.create("Asset actions")
+        self.store = self.dashboard.active_evidence_store()
+        self.dashboard._client = self.client
+        self.dashboard.active_view = "assets"
+        with self.client:
+            self.dashboard.shell = ui.element("div")
+            self.dashboard.rail = ui.element("aside")
+            self.dashboard.workspace = ui.element("main")
+            self.dashboard.inspector = ui.element("aside")
+            self.dashboard.topbar = ui.element("header")
+            self.dashboard.render_rail()
+
+    def tearDown(self):
+        self.client.delete()
+        self.temporary.cleanup()
+
+    def asset(self, value, kind=AssetKind.URL, metadata=None, connection=None):
+        asset, _, _, _ = self.store.put_asset(
+            normalize_record(ParsedRecord(kind, value, "fixture", metadata=metadata or {})),
+            ScopeDocument(), connection=connection,
+        )
+        return asset
+
+    def render_assets(self):
+        self.dashboard.render_workspace()
+        self.dashboard.render_inspector()
+
+    def request(self, targets):
+        module = next(item for item in self.dashboard.module_catalog.modules if item.adapter == "ffuf")
+        wordlist = self.root / "words.txt"
+        wordlist.write_text("test\n", encoding="utf-8")
+        return RunRequest(
+            module, module.default_profile,
+            ExecutionContext(TargetSelection.direct(Target.parse(value) for value in targets),
+                             project_id=self.project.id, project_name=self.project.name),
+            options=(("wordlist", str(wordlist)), ("recursion_depth", "1")), additional_arguments=("-t", "2"),
+        )
+
+    async def test_filters_compose_and_enriched_requires_every_column(self):
+        complete = {"address": "192.0.2.1", "ports": "443"}
+        full = self.asset("https://complete.example.com/", metadata=complete)
+        incomplete = self.asset("https://partial.example.com/", metadata={"address": "192.0.2.2"})
+        self.store.set_assets_interesting((full.id, incomplete.id), True)
+        with self.client:
+            self.render_assets()
+            controls = list(self.dashboard.workspace.descendants())
+            filter_menu = next(item for item in controls if "asset-filter-menu" in item.classes)
+            checks = {item.text: item for item in filter_menu.descendants() if isinstance(item, ui.checkbox)}
+            self.assertEqual(set(checks), {"Enriched", "Interesting"})
+            checks["Interesting"].set_value(True)
+            self.assertEqual(len(self.dashboard.filtered_asset_records()), 2)
+            checks["Enriched"].set_value(True)
+            self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], [full.id])
+            self.assertEqual(self.dashboard.asset_filter_button._props["aria-pressed"], "true")
+            record = next(item for item in self.dashboard.asset_records() if item["id"] == full.id)
+            self.dashboard.asset_records = lambda: (record,)
+            for key in ("type", "name", "address", "ports", "scope", "source"):
+                for value in ("", "—", None, "[]", "{}", " "):
+                    with self.subTest(key=key, value=value):
+                        self.dashboard.asset_records = lambda key=key, value=value: ({**record, key: value},)
+                        self.assertEqual(self.dashboard.filtered_asset_records(), ())
+            self.dashboard.asset_records = lambda: (record,)
+            self.dashboard.search_query = "no-match"
+            self.assertEqual(self.dashboard.filtered_asset_records(), ())
+            self.dashboard.search_query = ""
+            self.dashboard.record_scope_filters["assets"] = True
+            self.assertEqual(self.dashboard.filtered_asset_records(), ())
+
+    async def test_select_all_covers_filtered_pages_with_bounded_rows(self):
+        with self.store.transaction() as connection:
+            assets = [self.asset(f"https://host{index}.example.com/", connection=connection) for index in range(ASSET_PAGE_SIZE * 2 + 3)]
+        interesting = tuple(asset.id for asset in assets[:ASSET_PAGE_SIZE + 2])
+        self.store.set_assets_interesting(interesting, True)
+        with self.client:
+            self.dashboard.asset_filters["interesting"] = True
+            self.render_assets()
+            self.assertEqual(len(self.dashboard._row_elements["assets"]), ASSET_PAGE_SIZE)
+            hidden = assets[-1].id
+            self.dashboard.selected_asset_ids.add(hidden)
+            self.dashboard.toggle_visible_asset_selection(SimpleNamespace(value=True))
+            self.assertEqual(self.dashboard.selected_asset_ids, set(interesting) | {hidden})
+            self.assertEqual(len(self.dashboard._row_elements["assets"]), ASSET_PAGE_SIZE)
+            self.dashboard.change_asset_page(1)
+            self.assertEqual(len(self.dashboard._row_elements["assets"]), 2)
+            self.dashboard.toggle_visible_asset_selection(SimpleNamespace(value=False))
+            self.assertEqual(self.dashboard.selected_asset_ids, {hidden})
+            self.dashboard.toggle_asset_selection(interesting[0], SimpleNamespace(value=True))
+            header = next(item for item in self.dashboard.assets_result_host.descendants() if isinstance(item, ui.checkbox))
+            self.assertIsNone(header.value)
+
+    async def test_action_and_context_menus_share_labels_and_respect_marked_rows(self):
+        first = self.asset("https://one.example.com/")
+        second = self.asset("https://two.example.com/")
+        third = self.asset("https://three.example.com/")
+        with self.client, patch("app_gui.ui.notify", wraps=ui.notify):
+            self.render_assets()
+            menus = [item for item in self.dashboard.workspace.descendants()
+                     if "asset-action-menu" in item.classes or "asset-context-menu" in item.classes]
+            self.assertEqual(len(menus), 4)
+            for menu in menus:
+                items = {next(iter(item))._text: item for item in menu.descendants() if isinstance(item, ui.menu_item)}
+                for label in ("SEND TO Nmap", "SEND TO FFUF", "MARK INTERESTING", "REMOVE INTERESTING"):
+                    self.assertIn(label, items)
+                    self.assertTrue(items[label]._event_listeners)
+            self.dashboard.selected_asset_ids = {first.id, second.id}
+            with self.dashboard._row_elements["assets"][first.id]:
+                self.dashboard.set_assets_interesting(True, first.id)
+            self.assertTrue(self.store.get_asset(first.id).interesting)
+            self.assertTrue(self.store.get_asset(second.id).interesting)
+            self.assertFalse(self.store.get_asset(third.id).interesting)
+            self.dashboard.set_assets_interesting(True, third.id)
+            self.assertTrue(EvidenceStore(self.project.path).get_asset(third.id).interesting)
+            self.dashboard.asset_filters["interesting"] = True
+            self.dashboard.set_assets_interesting(False)
+            self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], [third.id])
+
+    async def test_send_to_module_fills_configuration_without_starting_runs(self):
+        url = self.asset("https://example.com:8443/path")
+        domain = self.asset("example.com", AssetKind.DOMAIN)
+        unrelated = self.asset("user@example.com", AssetKind.EMAIL)
+        with self.client, patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
+            self.render_assets()
+            self.dashboard.selected_asset_ids = {url.id, domain.id, unrelated.id}
+            self.dashboard.send_assets_to_module("nmap")
+            self.assertEqual(self.dashboard.selected_module.adapter, "nmap")
+            self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "example.com")
+            self.assertEqual(self.dashboard.active_project_id, self.project.id)
+            self.assertEqual(self.dashboard.active_view, "launchpad")
+            self.dashboard.send_assets_to_module("ffuf", url.id)
+            self.assertEqual(self.dashboard.selected_module.adapter, "ffuf")
+            self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "https://example.com:8443/path")
+            start.assert_not_awaited()
+            before = self.dashboard.direct_targets[self.dashboard.selected_module_id]
+            self.dashboard.send_assets_to_module("ffuf", unrelated.id)
+            self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], before)
+
+    async def test_ffuf_review_is_required_and_commands_are_per_url(self):
+        request = self.request(("https://example.com/one", "https://example.com/two"))
+        module_id = request.module.id
+        self.dashboard.selected_module_id = module_id
+        self.dashboard.module_config_values[module_id]["wordlist"] = dict(request.options)["wordlist"]
+        self.dashboard.direct_targets[module_id] = "\n".join(target.value for target in request.context.selection.targets)
+        with self.client, patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
+            self.render_assets()
+            await self.dashboard.launch_selected_module()
+            start.assert_not_awaited()
+            dialogs = [element for element in self.client.elements.values() if isinstance(element, ui.dialog) and element.value]
+            self.assertEqual(len(dialogs), 1)
+            dialog = dialogs[0]
+            preview = next(element for element in dialog.descendants() if "workflow-command-text" in element.classes)
+            self.assertIn("/one/FUZZ", preview.text)
+            selector = next(element for element in dialog.descendants() if isinstance(element, ui.select))
+            selector.set_value(1)
+            self.assertIn("/two/FUZZ", preview.text)
+            dialog.close()
+            start.assert_not_awaited()
+
+    async def test_reviewed_ffuf_batch_preserves_settings_and_preflights_every_request(self):
+        request = self.request(("https://example.com/one", "https://example.com/two"))
+        requests = ffuf_batch_requests(request)
+        with self.client:
+            dialog, button = ui.dialog(), ui.button("Start")
+            with (patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start,
+                  patch.object(self.dashboard, "_activate_run") as activate):
+                start.side_effect = [SimpleNamespace(id="RUN-1"), SimpleNamespace(id="RUN-2")]
+                await self.dashboard.start_ffuf_batch(requests, self.project.path, dialog, button)
+                self.assertEqual(start.await_count, 2)
+                for call, expected in zip(start.call_args_list, requests):
+                    self.assertEqual(call.args, (expected, self.project.path))
+                activate.assert_called_once_with(SimpleNamespace(id="RUN-2"))
+                await self.dashboard.start_ffuf_batch(requests, self.project.path, dialog, button)
+                self.assertEqual(start.await_count, 2)
+            invalid = replace(requests[1], options=(("wordlist", str(self.root / "missing")),))
+            with patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
+                await self.dashboard.start_ffuf_batch((requests[0], invalid), self.project.path, ui.dialog(), ui.button("Start"))
+                start.assert_not_awaited()
+
+    async def test_ffuf_rechecks_scope_and_project_and_reports_partial_submission(self):
+        request = self.request(("https://example.com/one", "https://example.com/two"))
+        requests = ffuf_batch_requests(request)
+        with self.client, patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
+            self.dashboard.scope_enforced = True
+            enforced = tuple(replace(item, context=replace(item.context, scope_enforced=True)) for item in requests)
+            ScopeStore(self.project.path).add_rules((Target.parse("https://example.com/one"),), scope_status=ScopeStatus.DENIED)
+            await self.dashboard.start_ffuf_batch(enforced, self.project.path, ui.dialog(), ui.button("Start"))
+            start.assert_not_awaited()
+            self.dashboard.scope_enforced = False
+            self.dashboard.project_workspace.create("Other project")
+            await self.dashboard.start_ffuf_batch(requests, self.project.path, ui.dialog(), ui.button("Start"))
+            start.assert_not_awaited()
+            self.dashboard.project_workspace.select(self.project.id)
+            start.side_effect = [SimpleNamespace(id="RUN-1"), ExecutionError("fixture failure")]
+            with patch.object(self.dashboard, "_activate_run") as activate, patch("app_gui.ui.notify") as notify:
+                await self.dashboard.start_ffuf_batch(requests, self.project.path, ui.dialog(), ui.button("Start"))
+                self.assertEqual(start.await_count, 2)
+                activate.assert_called_once_with(SimpleNamespace(id="RUN-1"))
+                self.assertIn("after 1 run(s)", notify.call_args.args[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
