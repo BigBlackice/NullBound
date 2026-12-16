@@ -224,6 +224,13 @@ The persistent shell should include:
   before a multi-URL FFUF batch. Persist removable Interesting labels, add
   checkbox filters for Enriched and Interesting, and select all matching assets
   across pages without rendering the entire result set.
+- [x] Sort filtered assets by clicking any column header, toggling ascending and
+  descending order before pagination, with a visible direction indicator. Keep
+  Interesting assets first and sort each group independently.
+- [x] Populate Address and Ports from cached network evidence summaries, using
+  DNS links, successful HTTP/TLS probes, and confirmed-open Nmap services.
+  Preserve supplied-hostname attribution and source/run provenance without
+  spreading IP-only scan results to unrelated domains or reverse-DNS names.
 - [x] Add the shared tri-state scope filter to Assets, Findings, and Runs: all
   records, in-scope only, or out-of-scope only. Findings inherit their linked
   asset's status; Runs evaluate all recorded targets against the active project's

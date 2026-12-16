@@ -128,6 +128,14 @@ class AssetRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class AssetNetworkSummary:
+    addresses: tuple[str, ...] = ()
+    ports: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    run_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EvidenceRecord:
     id: str
     kind: EvidenceKind

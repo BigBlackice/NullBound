@@ -8,6 +8,7 @@ from .database import (
 )
 from .models import (
     AssetKind,
+    AssetNetworkSummary,
     AssetRecord,
     AssetReference,
     EvidenceAnchorSummary,
@@ -47,7 +48,7 @@ from .store import EvidenceStore, stable_id
 from .integration import ProjectRunIngestor
 
 __all__ = [
-    "AssetKind", "AssetRecord", "AssetReference", "CorrelationCandidate",
+    "AssetKind", "AssetNetworkSummary", "AssetRecord", "AssetReference", "CorrelationCandidate",
     "CorrelationRule", "DATABASE_NAME", "DATABASE_SCHEMA_VERSION", "DatabaseVersionError",
     "DnsxJsonlParser", "EvidenceAnchorSummary", "EvidenceAssetLink", "EvidenceAssetSummary",
     "EvidenceKind", "EvidenceParser", "EvidencePipeline", "EvidenceRecord", "EvidenceStore",

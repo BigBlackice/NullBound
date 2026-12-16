@@ -14,9 +14,9 @@ from nicegui.client import Client
 from nicegui.page import page
 
 from app_gui import ASSET_PAGE_SIZE, DashboardUI
-from nullbound_evidence import AssetKind, EvidenceStore, ParsedRecord, normalize_record
+from nullbound_evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord, ProjectRunIngestor, normalize_record
 from nullbound_evidence.database import MIGRATIONS, ProjectDatabase
-from nullbound_execution import ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
+from nullbound_execution import ArtifactRecord, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
 from nullbound_modules.asset_handoff import asset_module_target, ffuf_batch_requests
 from nullbound_projects import ProjectStore, ProjectWorkspace
 from nullbound_scope import ExecutionContext, ScopeDocument, ScopeStatus, ScopeStore, ScopeValidationError, Target, TargetSelection
@@ -188,6 +188,85 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.record_scope_filters["assets"] = True
             self.assertEqual(self.dashboard.filtered_asset_records(), ())
 
+    async def test_column_sort_is_natural_and_interesting_assets_always_come_first(self):
+        records = (
+            {"id": "1", "type": "URL", "name": "host10", "address": "192.0.2.10", "ports": "443", "scope": "REVIEW", "source": "zeta"},
+            {"id": "2", "type": "DOMAIN", "name": "Host2", "address": "192.0.2.2", "ports": "80", "scope": "ALLOWED", "source": "Alpha"},
+            {"id": "3", "type": "IPV4", "name": "host1", "address": "192.0.2.1", "ports": "2", "scope": "DENIED", "source": "mid"},
+        )
+        self.dashboard.asset_records = lambda: records
+        self.dashboard.refresh_asset_results = Mock()
+        self.dashboard.render_inspector = Mock()
+        for column, order in (
+            ("type", ["2", "3", "1"]), ("name", ["3", "2", "1"]),
+            ("address", ["3", "2", "1"]), ("ports", ["3", "2", "1"]),
+            ("scope", ["2", "3", "1"]), ("source", ["2", "3", "1"]),
+        ):
+            with self.subTest(column=column):
+                self.dashboard.asset_page_index = 2
+                self.dashboard.sort_assets(column)
+                self.assertEqual(self.dashboard.asset_page_index, 0)
+                self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], order)
+                self.dashboard.sort_assets(column)
+                self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], order[::-1])
+        # Two members of each group ensure both groups reverse independently.
+        grouped = tuple({**record, "interesting": "INTERESTING"} for record in records[:2]) + records
+        self.dashboard.asset_records = lambda: grouped
+        self.dashboard.sort_assets("ports")
+        result = self.dashboard.filtered_asset_records()
+        self.assertEqual([item["id"] for item in result], ["2", "1", "3", "2", "1"])
+        self.assertTrue(all(item.get("interesting") for item in result[:2]))
+        self.dashboard.sort_assets("ports")
+        self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], ["1", "2", "1", "2", "3"])
+        self.dashboard.search_query = "host2"
+        self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], ["2", "2"])
+        self.dashboard.search_query = ""
+        self.dashboard.asset_filters["interesting"] = True
+        self.assertEqual(len(self.dashboard.filtered_asset_records()), 2)
+        with self.assertRaises(ValueError):
+            self.dashboard.sort_assets("not a column")
+
+    async def test_sort_handles_stable_ties_and_long_numeric_urls(self):
+        self.dashboard.asset_sort_column = "name"
+        records = (
+            {"id": "1", "name": "https://example.com/" + "9" * 5000},
+            {"id": "2", "name": "https://example.com/" + "1" * 5001},
+            {"id": "3", "name": "Host²"},
+            {"id": "4", "name": "host²"},
+        )
+        self.dashboard.asset_records = lambda: records
+        self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], ["3", "4", "1", "2"])
+        self.dashboard.asset_sort_descending = True
+        self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], ["2", "1", "3", "4"])
+
+    async def test_sort_headers_toggle_across_all_pages_without_losing_selection(self):
+        with self.store.transaction() as connection:
+            assets = [self.asset(f"https://host{index}.example.com/", connection=connection) for index in range(ASSET_PAGE_SIZE + 3)]
+        self.store.set_assets_interesting((assets[1].id, assets[10].id), True)
+        with self.client:
+            self.dashboard.selected_asset_ids = {assets[-1].id}
+            self.render_assets()
+            self.assertEqual({item["id"] for item in self.dashboard._visible_asset_records[:2]}, {assets[1].id, assets[10].id})
+            headers = lambda: [item for item in self.dashboard.assets_result_host.descendants() if "asset-sort-header" in item.classes]
+            buttons = lambda: [item for item in self.dashboard.assets_result_host.descendants() if "asset-sort-button" in item.classes]
+            self.assertEqual(len(buttons()), 6)
+            self.assertTrue(all(button._event_listeners for button in buttons()))
+            with patch.object(self.dashboard, "render_workspace", side_effect=AssertionError("full workspace rebuild")):
+                self.dashboard.asset_page_index = 1
+                self.dashboard.sort_assets("name")
+                self.assertEqual(self.dashboard.asset_page_index, 0)
+                self.assertEqual(len(self.dashboard._row_elements["assets"]), ASSET_PAGE_SIZE)
+                asset_header = next(item for item in headers() if "record-name" in item.classes)
+                self.assertEqual(asset_header._props["aria-sort"], "ascending")
+                self.assertEqual([item["id"] for item in self.dashboard._visible_asset_records[:4]], [assets[1].id, assets[10].id, assets[0].id, assets[2].id])
+                self.dashboard.sort_assets("name")
+                asset_header = next(item for item in headers() if "record-name" in item.classes)
+                self.assertEqual(asset_header._props["aria-sort"], "descending")
+                self.assertEqual([item["id"] for item in self.dashboard._visible_asset_records[:3]], [assets[10].id, assets[1].id, assets[-1].id])
+                self.assertEqual(self.dashboard.selected_asset_ids, {assets[-1].id})
+                self.dashboard.toggle_visible_asset_selection(SimpleNamespace(value=True))
+                self.assertEqual(len(self.dashboard.selected_asset_ids), len(assets))
+
     async def test_select_all_covers_filtered_pages_with_bounded_rows(self):
         with self.store.transaction() as connection:
             assets = [self.asset(f"https://host{index}.example.com/", connection=connection) for index in range(ASSET_PAGE_SIZE * 2 + 3)]
@@ -235,6 +314,69 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.asset_filters["interesting"] = True
             self.dashboard.set_assets_interesting(False)
             self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], [third.id])
+
+    async def test_network_projection_is_cached_until_new_evidence_arrives(self):
+        asset = self.asset("https://cached.example.com/")
+        with self.client, patch.object(self.store, "list_asset_network_summaries", wraps=self.store.list_asset_network_summaries) as summarize:
+            self.render_assets()
+            before = next(item for item in self.dashboard.asset_records() if item["id"] == asset.id)
+            self.assertEqual(before["ports"], "\u2014")
+            self.dashboard.sort_assets("ports")
+            self.dashboard.filtered_asset_records()
+            self.dashboard.refresh_asset_results()
+            self.assertEqual(summarize.call_count, 1)
+            EvidencePipeline(self.store).ingest((ParsedRecord(
+                AssetKind.URL, asset.normalized_key, "httpx", run_id="RUN-HTTP",
+                metadata={"status_code": 200, "port": "443"},
+                related=(AssetReference(AssetKind.IPV4, "192.0.2.7", "resolves_to"),),
+            ),))
+            after = next(item for item in self.dashboard.asset_records() if item["id"] == asset.id)
+            self.assertEqual(after["address"], "192.0.2.7")
+            self.assertEqual(after["ports"], "443/tcp")
+            self.assertIn("HTTPX", after["source"])
+            self.assertIn("RUN-HTTP", after["provenance"])
+            self.assertEqual(summarize.call_count, 2)
+            self.dashboard.refresh_asset_results()
+            self.assertEqual(summarize.call_count, 2)
+
+    async def test_nmap_handoff_results_update_original_url_after_indexing(self):
+        EvidencePipeline(self.store).ingest((ParsedRecord(AssetKind.URL, "https://scanned.example.com/path", "gau"),))
+        original = next(asset for asset in self.store.list_assets() if asset.kind is AssetKind.URL)
+        self.store.set_assets_interesting((original.id,), True)
+        with self.client:
+            self.render_assets()
+            self.dashboard.send_assets_to_module("nmap", original.id)
+            self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "scanned.example.com")
+            run_path = self.project.path / "runs" / "RUN-NMAP"
+            artifact = run_path / "artifacts" / "nmap.xml"
+            artifact.parent.mkdir(parents=True)
+            artifact.write_text('''<nmaprun><host><status state="up"/>
+                <address addr="192.0.2.5" addrtype="ipv4"/>
+                <hostnames><hostname name="scanned.example.com" type="user"/></hostnames>
+                <ports><port protocol="tcp" portid="443"><state state="open"/></port>
+                <port protocol="tcp" portid="22"><state state="open"/></port></ports>
+                </host></nmaprun>''', encoding="utf-8")
+            manifest = SimpleNamespace(
+                id="RUN-NMAP", project_id=self.project.id, module_bin="nmap", run_path=run_path,
+                artifacts=(ArtifactRecord("artifacts/nmap.xml", artifact.stat().st_size, "fixture"),),
+            )
+            result = ProjectRunIngestor()(manifest)
+            self.assertGreater(result["evidence_created"], 0)
+            self.dashboard.navigate("assets")
+            self.dashboard.handle_workspace_event(SimpleNamespace(
+                text=None, run=SimpleNamespace(
+                    id=manifest.id, project_id=self.project.id, module_id=self.dashboard.selected_module_id,
+                    evidence_state="indexed", state=SimpleNamespace(value="completed"),
+                ),
+            ))
+            record = next(item for item in self.dashboard._visible_asset_records if item["id"] == original.id)
+            self.assertEqual(record["address"], "192.0.2.5")
+            self.assertEqual(record["ports"], "22/tcp, 443/tcp")
+            self.assertIn("NMAP", record["source"])
+            self.assertIn("RUN-NMAP", record["provenance"])
+            self.assertTrue(record["interesting"])
+            self.dashboard.set_asset_filter("enriched", SimpleNamespace(value=True))
+            self.assertIn(original.id, {item["id"] for item in self.dashboard.filtered_asset_records()})
 
     async def test_send_to_module_fills_configuration_without_starting_runs(self):
         url = self.asset("https://example.com:8443/path")

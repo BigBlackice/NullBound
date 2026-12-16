@@ -180,6 +180,8 @@ class DashboardUI:
         self.selected_asset_ids: set[str] = set()
         self._asset_selection_project_id: str | None = None
         self.asset_filters = {"enriched": False, "interesting": False}
+        self.asset_sort_column: str | None = None
+        self.asset_sort_descending = False
         self.asset_page_index = 0
         self.record_page_indexes = {
             "findings": 0,
@@ -407,16 +409,27 @@ class DashboardUI:
         def load() -> tuple[dict[str, str], ...]:
             records: list[dict[str, str]] = []
             provenance = store.list_asset_provenance(include_denied=True)
-            for asset in store.list_assets(include_denied=True):
+            assets = store.list_assets(include_denied=True)
+            network = store.list_asset_network_summaries(assets)
+            network_text: dict[int, tuple[str, str]] = {}
+            for asset in assets:
                 source_items, run_items = provenance.get(asset.id, ((), ()))
+                summary = network.get(asset.id)
+                address_text = port_text = ""
+                if summary:
+                    if id(summary) not in network_text:
+                        network_text[id(summary)] = (", ".join(summary.addresses), ", ".join(summary.ports))
+                    address_text, port_text = network_text[id(summary)]
+                    source_items = tuple(dict.fromkeys((*source_items, *summary.sources)))
+                    run_items = tuple(dict.fromkeys((*run_items, *summary.run_ids)))
                 sources = ", ".join(item.upper() for item in source_items) or "—"
                 run_ids = ", ".join(run_items)
                 metadata = dict(asset.metadata)
                 records.append({
                     "id": asset.id, "type": asset.kind.value.upper(), "name": asset.display_name,
                     "target_kind": asset.kind.value, "normalized": asset.normalized_key,
-                    "address": str(metadata.get("address", "—")),
-                    "ports": str(metadata.get("ports", "—")),
+                    "address": address_text or str(metadata.get("address", "—")),
+                    "ports": port_text or str(metadata.get("ports", "—")),
                     "scope": self._scope_label(asset.scope.value), "source": sources,
                     "scope_rule": asset.matched_rule_id or "",
                     "first_seen": asset.first_seen_at, "last_seen": asset.last_seen_at,
@@ -447,7 +460,17 @@ class DashboardUI:
                 record for record in records
                 if query in " ".join(str(value) for value in record.values()).casefold()
             )
-        return records
+        if column := getattr(self, "asset_sort_column", None):
+            # Numeric groups use length so long discovered URLs cannot exceed integer limits.
+            records = tuple(sorted(
+                records,
+                key=lambda record: tuple(
+                    (len(part.lstrip("0")), part.lstrip("0")) if index % 2 else part
+                    for index, part in enumerate(re.split(r"([0-9]+)", str(record.get(column) or "").casefold()))
+                ),
+                reverse=self.asset_sort_descending,
+            ))
+        return tuple(sorted(records, key=lambda record: not bool(record.get("interesting"))))
 
     def finding_records(self) -> tuple[dict[str, str], ...]:
         store = self.active_evidence_store()
@@ -2762,6 +2785,15 @@ class DashboardUI:
         self.refresh_asset_results()
         self.render_inspector()
 
+    def sort_assets(self, column: str) -> None:
+        if column not in {"type", "name", "address", "ports", "scope", "source"}:
+            raise ValueError(f"unsupported asset sort column: {column}")
+        self.asset_sort_descending = not self.asset_sort_descending if self.asset_sort_column == column else False
+        self.asset_sort_column = column
+        self.asset_page_index = 0
+        self.refresh_asset_results()
+        self.render_inspector()
+
     def toggle_asset_selection_from_menu(self, asset_id: str) -> None:
         if asset_id in self.selected_asset_ids:
             self.selected_asset_ids.remove(asset_id)
@@ -2867,7 +2899,17 @@ class DashboardUI:
                         ("type", "TYPE"), ("name", "ASSET"), ("address", "ADDRESS"),
                         ("ports", "PORTS"), ("scope", "SCOPE"), ("source", "SOURCE"),
                     ):
-                        ui.label(label).classes(f"record-cell record-{key}")
+                        direction = (
+                            "descending" if self.asset_sort_descending else "ascending"
+                        ) if self.asset_sort_column == key else "none"
+                        next_direction = "descending" if direction == "ascending" else "ascending"
+                        with ui.element("div").classes(f"record-cell record-{key} asset-sort-header").props(
+                            f'role=columnheader aria-sort={direction}'
+                        ):
+                            with ui.element("button").classes("asset-sort-button").props(
+                                f'type=button aria-label="Sort by {label.lower()} {next_direction}"'
+                            ).on("click", partial(self.sort_assets, key)):
+                                ui.label(label)
 
                 for record in visible_records:
                     tone = record["scope"].lower().replace(" ", "-")

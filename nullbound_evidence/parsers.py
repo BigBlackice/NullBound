@@ -211,6 +211,11 @@ class HttpxJsonlParser:
                     AssetReference(_host_kind(value), value, "resolves_to")
                     for value in _values(data.get(field))
                 )
+            for field in ("host_ip", "host"):
+                for value in _values(data.get(field)):
+                    kind = _host_kind(value)
+                    if kind in {AssetKind.IPV4, AssetKind.IPV6}:
+                        related.append(AssetReference(kind, value, "resolves_to"))
             related.extend(
                 AssetReference(AssetKind.DOMAIN, value, "aliases_to")
                 for value in _values(data.get("cname"))
@@ -551,6 +556,10 @@ class NmapXmlParser:
                     item.get("name", "") for item in element.findall("hostnames/hostname")
                     if item.get("name")
                 )
+                supplied_hostnames = tuple(
+                    item.get("name", "") for item in element.findall("hostnames/hostname")
+                    if item.get("name") and item.get("type") == "user"
+                )
                 primary = addresses[0] if addresses else (hostnames[0] if hostnames else "")
                 if not primary:
                     element.clear()
@@ -565,6 +574,13 @@ class NmapXmlParser:
                     metadata={"state": status.get("state")} if status is not None else {},
                     related=related,
                 ))
+                for hostname in supplied_hostnames:
+                    records.append(ParsedRecord(
+                        _host_kind(hostname), hostname, self.key, run_id=run_id,
+                        artifact_path=_artifact_name(artifact),
+                        metadata={"hostname_type": "user"},
+                        related=tuple(AssetReference(_host_kind(address), address, "resolves_to") for address in addresses),
+                    ))
                 for port in element.findall("ports/port"):
                     state = port.find("state")
                     if state is None or state.get("state") != "open":
@@ -579,7 +595,8 @@ class NmapXmlParser:
                         ) if service is not None and service.get(key)}),
                     }
                     service_related = [
-                        AssetReference(_host_kind(primary), primary, "runs_on")
+                        AssetReference(_host_kind(primary), primary, "runs_on"),
+                        *(AssetReference(_host_kind(name), name, "runs_on") for name in supplied_hostnames),
                     ]
                     if service is not None:
                         technology = " ".join(filter(None, (

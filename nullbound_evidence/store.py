@@ -16,6 +16,7 @@ from nullbound_scope import ScopeDocument, Target, TargetKind, evaluate_target
 from .database import ProjectDatabase
 from .models import (
     AssetKind,
+    AssetNetworkSummary,
     AssetRecord,
     EvidenceAnchorSummary,
     EvidenceAssetLink,
@@ -30,6 +31,7 @@ from .models import (
     RelationshipRecord,
     ScopeDisposition,
 )
+from .network import summarize_network
 
 
 def utc_now() -> str:
@@ -411,6 +413,28 @@ class EvidenceStore:
                 f"SELECT * FROM assets{where} ORDER BY last_seen_at DESC, id", values
             ).fetchall()
         return tuple(self._asset(row) for row in rows)
+
+    def list_asset_network_summaries(
+        self, assets: tuple[AssetRecord, ...],
+    ) -> dict[str, AssetNetworkSummary]:
+        """Project network facts in two bulk reads; callers cache until the DB changes."""
+        if not assets:
+            return {}
+        with self.database.read() as connection:
+            relationships = connection.execute(
+                """SELECT r.source_id, r.target_id, r.relation, e.source, e.run_id
+                   FROM relationships r
+                   LEFT JOIN evidence_records e ON e.id = r.evidence_id
+                   WHERE r.source_type = 'asset' AND r.target_type = 'asset'
+                     AND r.relation IN ('resolves_to', 'hosted_by', 'runs_on', 'exposes_service')"""
+            ).fetchall()
+            observations = connection.execute(
+                """SELECT e.asset_id, e.source, e.run_id, e.metadata_json
+                   FROM evidence_records e JOIN assets a ON a.id = e.asset_id
+                   WHERE e.kind = 'observation' AND e.source IN ('nmap', 'httpx', 'ffuf', 'tlsx')
+                     AND a.kind IN ('service', 'url', 'domain', 'host', 'ipv4', 'ipv6')"""
+            )
+            return summarize_network(assets, relationships, observations)
 
     def list_asset_provenance(
         self,

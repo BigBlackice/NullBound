@@ -55,6 +55,8 @@ In **Assets**, use **Actions** or right-click a row to send targets to Nmap or F
 
 The funnel button filters for **Enriched** (all six asset columns have values) and **Interesting** assets. Both filters work alongside search and scope. The table's header checkbox selects all matching assets across pages. Interesting labels are saved in the project; removing the label does not remove evidence.
 
+Address and Ports use recorded DNS links and successful probe/scan results, with ports shown as `443/tcp` or `53/udp`. Nmap ports populate the scanned IP and explicitly supplied hostname; they are not assigned to other domains sharing that IP.
+
 Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
 Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
