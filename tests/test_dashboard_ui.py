@@ -430,8 +430,9 @@ class AssetWorkspaceLogicTests(TestCase):
     def test_evidence_inspector_buttons_have_navigation_handlers(self) -> None:
         source = inspect.getsource(DashboardUI.render_evidence_inspector)
 
-        self.assertIn("select_evidence_asset", source)
-        self.assertIn("open_evidence_artifact", source)
+        self.assertIn("self.open_asset", source)
+        self.assertNotIn("self.select_evidence_asset", source)
+        self.assertNotIn("self.open_evidence_artifact", source)
 
     def test_finding_severity_filter_limits_rows_and_can_show_all(self) -> None:
         dashboard = DashboardUI.__new__(DashboardUI)

@@ -18,6 +18,7 @@ from .models import (
     AssetKind,
     AssetNetworkSummary,
     AssetRecord,
+    AssetRelationSummary,
     EvidenceAnchorSummary,
     EvidenceAssetLink,
     EvidenceAssetSummary,
@@ -32,6 +33,7 @@ from .models import (
     ScopeDisposition,
 )
 from .network import summarize_network
+from .naming import asset_kind_label
 
 
 def utc_now() -> str:
@@ -404,7 +406,7 @@ class EvidenceStore:
         if not include_denied:
             conditions.append("scope_disposition != 'denied'")
         if query:
-            conditions.append("(display_name LIKE ? OR normalized_key LIKE ? OR kind LIKE ?)")
+            conditions.append("(display_name LIKE ? OR normalized_key LIKE ? OR asset_kind_label(kind, normalized_key) LIKE ?)")
             needle = f"%{query}%"
             values.extend((needle, needle, needle))
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -413,6 +415,33 @@ class EvidenceStore:
                 f"SELECT * FROM assets{where} ORDER BY last_seen_at DESC, id", values
             ).fetchall()
         return tuple(self._asset(row) for row in rows)
+
+    def list_asset_relation_summaries(self) -> dict[str, AssetRelationSummary]:
+        """Count distinct asset neighbours and group their identifiers in one bulk read."""
+        query = """SELECT r.source_id AS asset_id, a.id, a.kind, a.normalized_key
+                   FROM relationships r JOIN assets a ON a.id = r.target_id
+                   JOIN assets origin ON origin.id = r.source_id
+                   WHERE r.source_type = 'asset' AND r.target_type = 'asset'
+                     AND r.source_id != r.target_id
+                   UNION
+                   SELECT r.target_id AS asset_id, a.id, a.kind, a.normalized_key
+                   FROM relationships r JOIN assets a ON a.id = r.source_id
+                   JOIN assets origin ON origin.id = r.target_id
+                   WHERE r.source_type = 'asset' AND r.target_type = 'asset'
+                     AND r.source_id != r.target_id"""
+        counts: dict[str, int] = {}
+        groups: dict[str, dict[str, set[str]]] = {}
+        fields = {"ipv4": "ips", "ipv6": "ips", "url": "urls", "domain": "hosts", "host": "hosts"}
+        with self.database.read() as connection:
+            for row in connection.execute(query):
+                asset_id = str(row["asset_id"])
+                counts[asset_id] = counts.get(asset_id, 0) + 1
+                if field := fields.get(row["kind"]):
+                    groups.setdefault(asset_id, {}).setdefault(field, set()).add(row["normalized_key"])
+        return {asset_id: AssetRelationSummary(
+            count=count,
+            **{field: tuple(sorted(values)) for field, values in groups.get(asset_id, {}).items()},
+        ) for asset_id, count in counts.items()}
 
     def list_asset_network_summaries(
         self, assets: tuple[AssetRecord, ...],
@@ -529,7 +558,7 @@ class EvidenceStore:
         if target_kind == "domain":
             label = target.removeprefix("*.")
             key = f"domain:{label}"
-            return stable_id("EA", key), label, "ROOT DOMAIN"
+            return stable_id("EA", key), label, asset_kind_label(AssetKind.DOMAIN, label)
         if target_kind == "regex":
             return stable_id("EA", f"regex:{rule['id']}"), target, "REGEX"
         return stable_id("EA", f"{target_kind}:{target}"), target, target_kind.upper()
@@ -595,7 +624,7 @@ class EvidenceStore:
                     """SELECT DISTINCT a.matched_rule_id
                        FROM assets a LEFT JOIN evidence_records e ON e.asset_id = a.id
                        WHERE a.scope_disposition != 'denied' AND (
-                           a.display_name LIKE ? OR a.normalized_key LIKE ? OR a.kind LIKE ?
+                           a.display_name LIKE ? OR a.normalized_key LIKE ? OR asset_kind_label(a.kind, a.normalized_key) LIKE ?
                            OR e.raw_value LIKE ? OR e.source LIKE ?
                        )""",
                     (like, like, like, like, like),
@@ -906,7 +935,7 @@ class EvidenceStore:
         with self.database.read() as connection:
             rows = connection.execute(
                 """SELECT id FROM assets
-                   WHERE display_name LIKE ? OR normalized_key LIKE ? OR kind LIKE ?
+                   WHERE display_name LIKE ? OR normalized_key LIKE ? OR asset_kind_label(kind, normalized_key) LIKE ?
                       OR COALESCE(matched_rule_id, '') LIKE ?
                    UNION
                    SELECT asset_id FROM evidence_records
@@ -918,12 +947,12 @@ class EvidenceStore:
                    SELECT r.source_id FROM relationships r
                    JOIN assets related ON related.id = r.target_id
                    WHERE related.scope_disposition != 'denied'
-                     AND (related.kind LIKE ? OR related.normalized_key LIKE ?)
+                     AND (asset_kind_label(related.kind, related.normalized_key) LIKE ? OR related.normalized_key LIKE ?)
                    UNION
                    SELECT r.target_id FROM relationships r
                    JOIN assets related ON related.id = r.source_id
                    WHERE related.scope_disposition != 'denied'
-                     AND (related.kind LIKE ? OR related.normalized_key LIKE ?)
+                     AND (asset_kind_label(related.kind, related.normalized_key) LIKE ? OR related.normalized_key LIKE ?)
                    UNION
                    SELECT source_id FROM relationships
                    WHERE relation LIKE ? OR confidence LIKE ?""",

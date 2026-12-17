@@ -15,7 +15,7 @@ import sqlite3
 from nicegui import events, ui
 from app_config import AppConfig
 from settings.app_settings import OperatorSettingsStore, THEME_NAMES
-from nullbound_evidence import EvidenceStore, FindingState
+from nullbound_evidence import EvidenceStore, FindingState, asset_kind_label
 from nullbound_modules import (
     WEB_DISCOVERY_PROFILES,
     WEB_DISCOVERY_ID,
@@ -114,7 +114,7 @@ RECORD_PAGE_SIZE = 50
 EVIDENCE_CHILD_PAGE_SIZE = 50
 EVIDENCE_LINK_LIMIT = 25
 EVIDENCE_BUCKETS = (
-    ("hostnames", "HOSTNAMES", "language"),
+    ("hostnames", "HOSTS", "language"),
     ("addresses", "ADDRESSES", "dns"),
     ("services", "SERVICES", "settings_ethernet"),
     ("urls", "URLS", "link"),
@@ -411,24 +411,31 @@ class DashboardUI:
             provenance = store.list_asset_provenance(include_denied=True)
             assets = store.list_assets(include_denied=True)
             network = store.list_asset_network_summaries(assets)
-            network_text: dict[int, tuple[str, str]] = {}
+            relations = store.list_asset_relation_summaries()
+            network_text: dict[int, str] = {}
             for asset in assets:
                 source_items, run_items = provenance.get(asset.id, ((), ()))
                 summary = network.get(asset.id)
-                address_text = port_text = ""
+                related = relations.get(asset.id)
+                ips = related.ips if related else ()
+                port_text = ""
                 if summary:
+                    ips = tuple(dict.fromkeys((*summary.addresses, *ips)))
                     if id(summary) not in network_text:
-                        network_text[id(summary)] = (", ".join(summary.addresses), ", ".join(summary.ports))
-                    address_text, port_text = network_text[id(summary)]
+                        network_text[id(summary)] = ", ".join(summary.ports)
+                    port_text = network_text[id(summary)]
                     source_items = tuple(dict.fromkeys((*source_items, *summary.sources)))
                     run_items = tuple(dict.fromkeys((*run_items, *summary.run_ids)))
                 sources = ", ".join(item.upper() for item in source_items) or "—"
                 run_ids = ", ".join(run_items)
                 metadata = dict(asset.metadata)
                 records.append({
-                    "id": asset.id, "type": asset.kind.value.upper(), "name": asset.display_name,
+                    "id": asset.id, "type": asset_kind_label(asset.kind, asset.normalized_key), "name": asset.display_name,
                     "target_kind": asset.kind.value, "normalized": asset.normalized_key,
-                    "address": address_text or str(metadata.get("address", "—")),
+                    "ips": ", ".join(value for value in ips if value != asset.normalized_key),
+                    "urls": ", ".join(related.urls) if related else "",
+                    "hosts": ", ".join(related.hosts) if related else "",
+                    "relations": str(related.count if related else 0),
                     "ports": port_text or str(metadata.get("ports", "—")),
                     "scope": self._scope_label(asset.scope.value), "source": sources,
                     "scope_rule": asset.matched_rule_id or "",
@@ -448,9 +455,9 @@ class DashboardUI:
         )
         filters = getattr(self, "asset_filters", {})
         if filters.get("enriched"):
-            records = tuple(record for record in records if all(
+            records = tuple(record for record in records if record.get("relations") != "0" and all(
                 str(record.get(key) or "").strip() not in {"", "—", "-", "None", "null", "[]", "{}"}
-                for key in ("type", "name", "address", "ports", "scope", "source")
+                for key in ("type", "name", "relations", "ports", "scope", "source")
             ))
         if filters.get("interesting"):
             records = tuple(record for record in records if record.get("interesting"))
@@ -458,7 +465,7 @@ class DashboardUI:
         if query:
             records = tuple(
                 record for record in records
-                if query in " ".join(str(value) for value in record.values()).casefold()
+                if query in " ".join(str(value) for key, value in record.items() if key != "target_kind").casefold()
             )
         if column := getattr(self, "asset_sort_column", None):
             # Numeric groups use length so long discovered URLs cannot exceed integer limits.
@@ -540,7 +547,7 @@ class DashboardUI:
         def load() -> tuple[dict[str, object], ...]:
             counts = store.list_evidence_node_counts()
             return tuple({
-                "id": asset.id, "kind": asset.kind.value.upper(),
+                "id": asset.id, "kind": asset_kind_label(asset.kind, asset.normalized_key),
                 "identifier": asset.display_name,
                 "scope": "IN SCOPE" if asset.scope.value == "allowed" else "REVIEW REQUIRED",
                 "scope_anchor": asset.matched_rule_id or "NO MATCHED RULE",
@@ -606,13 +613,13 @@ class DashboardUI:
         links, relationship_count = store.list_evidence_asset_links(
             asset.id, limit=EVIDENCE_LINK_LIMIT
         )
-        identifiers = [(asset.id, asset.kind.value.upper(), asset.normalized_key)]
+        identifiers = [(asset.id, asset_kind_label(asset.kind, asset.normalized_key), asset.normalized_key)]
         identifiers.extend(
-            (link.asset.id, link.asset.kind.value.upper(), link.asset.normalized_key)
+            (link.asset.id, asset_kind_label(link.asset.kind, link.asset.normalized_key), link.asset.normalized_key)
             for link in links
         )
         return {
-            "id": asset.id, "kind": asset.kind.value.upper(),
+            "id": asset.id, "kind": asset_kind_label(asset.kind, asset.normalized_key),
             "identifier": asset.display_name,
             "scope": "IN SCOPE" if asset.scope.value == "allowed" else "REVIEW REQUIRED",
             "scope_anchor": asset.matched_rule_id or "NO MATCHED RULE",
@@ -644,7 +651,7 @@ class DashboardUI:
                 decision = "REVIEW REQUIRED" if rule["review_required"] else str(rule["scope_status"]).upper()
                 records.append({
                     "id": str(rule["id"]), "target": str(rule["original_target"]),
-                    "type": str(rule["target_kind"]).upper(), "decision": decision,
+                    "type": asset_kind_label(str(rule["target_kind"]), str(rule["normalized_target"])), "decision": decision,
                     "ownership": str(rule["ownership_confidence"]).upper(),
                     "source": str(rule["source"]).upper(), "updated": str(rule["synced_at"]),
                     "reason": str(rule["notes"] or "Portable scope rule mirrored from scope.json."),
@@ -2749,6 +2756,30 @@ class DashboardUI:
         self.assets_result_host = ui.element("div").classes("asset-results")
         self.refresh_asset_results(records)
 
+    def open_asset(self, asset_id: str) -> None:
+        with self._client or ui.context.client:
+            store = self.active_evidence_store()
+            if store is None:
+                ui.notify("Open a project before viewing an asset", type="warning")
+                return
+            try:
+                store.get_asset(asset_id)
+            except KeyError:
+                ui.notify("This asset no longer exists", type="warning")
+                return
+            self.search_query = ""
+            records = self.filtered_asset_records()
+            if not any(record["id"] == asset_id for record in records):
+                self.asset_filters = {"enriched": False, "interesting": False}
+                self.record_scope_filters["assets"] = False
+                records = self.filtered_asset_records()
+            position = next(index for index, record in enumerate(records) if record["id"] == asset_id)
+            self.asset_page_index = position // ASSET_PAGE_SIZE
+            self.selected_asset_id = asset_id
+            self.inspector_collapsed = False
+            self.update_inspector_layout()
+            self.navigate("assets")
+
     def select_asset_record(self, asset_id: str) -> None:
         previous_id = self.selected_asset_id
         self.selected_asset_id = asset_id
@@ -2786,7 +2817,7 @@ class DashboardUI:
         self.render_inspector()
 
     def sort_assets(self, column: str) -> None:
-        if column not in {"type", "name", "address", "ports", "scope", "source"}:
+        if column not in {"type", "name", "relations", "ports", "scope", "source"}:
             raise ValueError(f"unsupported asset sort column: {column}")
         self.asset_sort_descending = not self.asset_sort_descending if self.asset_sort_column == column else False
         self.asset_sort_column = column
@@ -2896,7 +2927,7 @@ class DashboardUI:
                     if not filtered_ids:
                         select_all.disable()
                     for key, label in (
-                        ("type", "TYPE"), ("name", "ASSET"), ("address", "ADDRESS"),
+                        ("type", "TYPE"), ("name", "ASSET"), ("relations", "RELATIONS"),
                         ("ports", "PORTS"), ("scope", "SCOPE"), ("source", "SOURCE"),
                     ):
                         direction = (
@@ -2936,7 +2967,9 @@ class DashboardUI:
                             ui.label(record["id"]).classes("record-id")
                             if record.get("interesting"):
                                 ui.label("INTERESTING").classes("asset-interesting-label")
-                        ui.label(record["address"]).classes("record-cell record-address")
+                        ui.label(record["relations"]).classes("record-cell record-relations").props(
+                            'title="Distinct directly related assets"'
+                        )
                         ui.label(record["ports"]).classes("record-cell record-ports")
                         ui.label(record["scope"]).classes("record-cell record-scope")
                         ui.label(record["source"]).classes("record-cell record-source")
@@ -3173,7 +3206,7 @@ class DashboardUI:
                         with ui.element("button").classes("evidence-asset-select").props(
                             f'type=button aria-label="Open evidence for {asset.display_name}"'
                         ).on("click", partial(self.select_evidence_asset, asset.id)):
-                            ui.label(asset.kind.value.upper()).classes("evidence-asset-kind")
+                            ui.label(asset_kind_label(asset.kind, asset.normalized_key)).classes("evidence-asset-kind")
                             with ui.element("div").classes("evidence-asset-copy"):
                                 ui.label(asset.display_name).classes("evidence-asset-name")
                                 ui.label(asset.id).classes("record-id")
@@ -3217,7 +3250,7 @@ class DashboardUI:
                 ).on("click", partial(self.select_evidence_asset, link.asset.id)):
                     ui.label("↳").classes("evidence-link-glyph")
                     ui.label(link.relation.replace("_", " ").upper()).classes("evidence-link-relation")
-                    ui.label(link.asset.kind.value.upper()).classes("evidence-linked-kind")
+                    ui.label(asset_kind_label(link.asset.kind, link.asset.normalized_key)).classes("evidence-linked-kind")
                     ui.label(link.asset.display_name).classes("evidence-linked-name")
                     ui.label(link.confidence.upper()).classes("evidence-link-confidence")
             if total > len(links):
@@ -3595,9 +3628,15 @@ class DashboardUI:
                     self.render_empty_inspector("Assets")
                     return
                 record = self._record(records, self.selected_asset_id or records[0]["id"])
+                related_fields = tuple(
+                    (label, value if len(value) <= 2000 else value[:2000] + "...")
+                    for label, value in ((label, record.get(key) or "\u2014") for key, label in (
+                        ("ips", "IP"), ("urls", "URL"), ("hosts", "HOSTS"),
+                    ))
+                )
                 self.render_record_inspector(
                     record, "ASSET", record["name"], f"{record['type']} / {record['scope']}",
-                    (("ADDRESS", record["address"]), ("PORTS", record["ports"]),
+                    (*related_fields, ("RELATIONS", record["relations"]), ("PORTS", record["ports"]),
                      ("SCOPE", record["scope"]), ("SOURCE", record["source"]),
                      ("FIRST SEEN", record["first_seen"]), ("LAST SEEN", record["last_seen"])),
                     (("TECHNOLOGY", record["technology"]), ("PROVENANCE", record["provenance"]),
@@ -3830,7 +3869,7 @@ class DashboardUI:
             with ui.element("div").classes("field"):
                 ui.label("SCOPE SEEDS").classes("field-label")
                 options = {
-                    rule.id: f"{rule.target.value} / {rule.target.kind.value.upper()}"
+                    rule.id: f"{rule.target.value} / {asset_kind_label(rule.target.kind.value, rule.target.normalized)}"
                     for rule in compatible_rules
                 }
                 ui.select(
@@ -4003,7 +4042,7 @@ class DashboardUI:
                     ).classes("field-help")
                     for item in summary.preview:
                         ui.label(
-                            f"{item.kind.value.upper()} / {item.target.normalized}"
+                            f"{asset_kind_label(item.kind, item.target.normalized)} / {item.target.normalized}"
                         ).classes("workflow-command-text")
                     if summary.compatible_count > len(summary.preview):
                         ui.label(
@@ -4180,7 +4219,7 @@ class DashboardUI:
             with ui.element("div").classes("evidence-root-summary"):
                 for label, value in (
                     ("ASSETS", record["assets"]),
-                    ("HOSTNAMES", record["hostnames"]),
+                    ("HOSTS", record["hostnames"]),
                     ("ADDRESSES", record["addresses"]),
                     ("SERVICES", record["services"]),
                     ("URLS", record["urls"]),
@@ -4246,8 +4285,8 @@ class DashboardUI:
             with ui.element("div").classes("evidence-identifiers"):
                 for identifier_id, identifier_type, value in record["identifiers"]:
                     with ui.element("button").classes("evidence-identifier").props(
-                        f'type=button aria-label="Open evidence node {identifier_id}"'
-                    ).on("click", partial(self.select_evidence_asset, identifier_id)):
+                        f'type=button aria-label="Open asset {identifier_id}"'
+                    ).on("click", partial(self.open_asset, identifier_id)):
                         ui.label(identifier_type).classes("evidence-identifier-type")
                         ui.label(value).classes("evidence-identifier-value")
 
@@ -4256,16 +4295,9 @@ class DashboardUI:
                 ui.label(f"UP TO {EVIDENCE_LINK_LIMIT:02d} RECORDS").classes("settings-meta")
             with ui.element("div").classes("evidence-artifacts"):
                 for artifact_type, artifact_id, name, source, integrity, artifact_path in record["artifacts"]:
-                    artifact_row = ui.element("button" if artifact_path else "div").classes(
-                        "evidence-artifact" if artifact_path
-                        else "evidence-artifact evidence-artifact-static"
-                    )
-                    if artifact_path:
-                        artifact_row.props(
-                            f'type=button aria-label="Open artifact {artifact_id}"'
-                        ).on(
-                            "click", partial(self.open_evidence_artifact, artifact_path)
-                        )
+                    artifact_row = ui.element("button").classes("evidence-artifact").props(
+                        f'type=button aria-label="Open asset {record["id"]} from evidence {artifact_id}"'
+                    ).on("click", partial(self.open_asset, str(record["id"])))
                     with artifact_row:
                         ui.label(artifact_type).classes("evidence-artifact-type")
                         with ui.element("div").classes("evidence-artifact-copy"):

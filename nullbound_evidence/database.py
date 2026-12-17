@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlite3
 from typing import Iterator
 
+from .naming import asset_kind_label
+
 
 DATABASE_NAME = "project.db"
 DATABASE_SCHEMA_VERSION = 2
@@ -147,6 +149,7 @@ class ProjectDatabase:
         self.project_path.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
+        connection.create_function("asset_kind_label", 2, asset_kind_label, deterministic=True)
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
         return connection

@@ -27,3 +27,7 @@ Python application dependencies are installed from `requirements.txt` into the
 operator's environment and remain governed by their upstream licenses. SecLists
 wordlists are discovered from an existing system installation or supplied by the
 operator; NullBound does not copy SecLists into the repository.
+
+Domain/host display names use [tldextract](https://github.com/john-kurkowski/tldextract)
+(BSD-3-Clause) and its bundled Public Suffix List snapshot. Runtime suffix-list
+downloads and disk caching are disabled.

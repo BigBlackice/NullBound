@@ -231,6 +231,13 @@ The persistent shell should include:
   DNS links, successful HTTP/TLS probes, and confirmed-open Nmap services.
   Preserve supplied-hostname attribution and source/run provenance without
   spreading IP-only scan results to unrelated domains or reverse-DNS names.
+- [x] Replace the Assets Address column with a sortable count of distinct linked
+  assets. Keep related IP, URL, and domain/host details in the inspector; exclude
+  self-links and use relations plus ports for Enriched filtering. Evidence
+  inspector links open the corresponding asset and its page in Assets.
+- [x] Call the related-name field Hosts. Use offline public-suffix-aware Domain
+  and Host labels consistently in Assets, Evidence nodes, and Evidence roots,
+  preserving stored IDs and relationships.
 - [x] Add the shared tri-state scope filter to Assets, Findings, and Runs: all
   records, in-scope only, or out-of-scope only. Findings inherit their linked
   asset's status; Runs evaluate all recorded targets against the active project's
@@ -675,6 +682,8 @@ a clear need:
   Remaining retention/cleanup documentation is tracked under first-release polish.
 - [x] Document how operators install external tools and keep the local
   `.nullbound-tools` directory out of release artifacts.
+- [x] Restore the standalone Mullvad CLI DNS helper using the verified dnsx
+  resolver pool, with explicit enable/restore actions and tested failure cleanup.
 
 ## Release-owner decision
 

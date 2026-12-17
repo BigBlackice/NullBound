@@ -162,6 +162,8 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
         complete = {"address": "192.0.2.1", "ports": "443"}
         full = self.asset("https://complete.example.com/", metadata=complete)
         incomplete = self.asset("https://partial.example.com/", metadata={"address": "192.0.2.2"})
+        linked = self.asset("192.0.2.1", AssetKind.IPV4)
+        self.store.put_relationship("asset", full.id, "asset", linked.id, "resolves_to")
         self.store.set_assets_interesting((full.id, incomplete.id), True)
         with self.client:
             self.render_assets()
@@ -176,7 +178,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.dashboard.asset_filter_button._props["aria-pressed"], "true")
             record = next(item for item in self.dashboard.asset_records() if item["id"] == full.id)
             self.dashboard.asset_records = lambda: (record,)
-            for key in ("type", "name", "address", "ports", "scope", "source"):
+            for key in ("type", "name", "relations", "ports", "scope", "source"):
                 for value in ("", "—", None, "[]", "{}", " "):
                     with self.subTest(key=key, value=value):
                         self.dashboard.asset_records = lambda key=key, value=value: ({**record, key: value},)
@@ -190,16 +192,16 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
 
     async def test_column_sort_is_natural_and_interesting_assets_always_come_first(self):
         records = (
-            {"id": "1", "type": "URL", "name": "host10", "address": "192.0.2.10", "ports": "443", "scope": "REVIEW", "source": "zeta"},
-            {"id": "2", "type": "DOMAIN", "name": "Host2", "address": "192.0.2.2", "ports": "80", "scope": "ALLOWED", "source": "Alpha"},
-            {"id": "3", "type": "IPV4", "name": "host1", "address": "192.0.2.1", "ports": "2", "scope": "DENIED", "source": "mid"},
+            {"id": "1", "type": "URL", "name": "host10", "relations": "10", "ports": "443", "scope": "REVIEW", "source": "zeta"},
+            {"id": "2", "type": "DOMAIN", "name": "Host2", "relations": "2", "ports": "80", "scope": "ALLOWED", "source": "Alpha"},
+            {"id": "3", "type": "IPV4", "name": "host1", "relations": "1", "ports": "2", "scope": "DENIED", "source": "mid"},
         )
         self.dashboard.asset_records = lambda: records
         self.dashboard.refresh_asset_results = Mock()
         self.dashboard.render_inspector = Mock()
         for column, order in (
             ("type", ["2", "3", "1"]), ("name", ["3", "2", "1"]),
-            ("address", ["3", "2", "1"]), ("ports", ["3", "2", "1"]),
+            ("relations", ["3", "2", "1"]), ("ports", ["3", "2", "1"]),
             ("scope", ["2", "3", "1"]), ("source", ["2", "3", "1"]),
         ):
             with self.subTest(column=column):
@@ -331,7 +333,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                 related=(AssetReference(AssetKind.IPV4, "192.0.2.7", "resolves_to"),),
             ),))
             after = next(item for item in self.dashboard.asset_records() if item["id"] == asset.id)
-            self.assertEqual(after["address"], "192.0.2.7")
+            self.assertEqual(after["ips"], "192.0.2.7")
             self.assertEqual(after["ports"], "443/tcp")
             self.assertIn("HTTPX", after["source"])
             self.assertIn("RUN-HTTP", after["provenance"])
@@ -370,13 +372,103 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                 ),
             ))
             record = next(item for item in self.dashboard._visible_asset_records if item["id"] == original.id)
-            self.assertEqual(record["address"], "192.0.2.5")
+            self.assertEqual(record["ips"], "192.0.2.5")
             self.assertEqual(record["ports"], "22/tcp, 443/tcp")
             self.assertIn("NMAP", record["source"])
             self.assertIn("RUN-NMAP", record["provenance"])
             self.assertTrue(record["interesting"])
             self.dashboard.set_asset_filter("enriched", SimpleNamespace(value=True))
             self.assertIn(original.id, {item["id"] for item in self.dashboard.filtered_asset_records()})
+
+    async def test_related_details_are_hidden_in_the_table_and_do_not_repeat_the_asset(self):
+        EvidencePipeline(self.store).ingest((
+            ParsedRecord(AssetKind.DOMAIN, "example.com", "dnsx", related=(
+                AssetReference(AssetKind.IPV6, "2001:db8::1", "resolves_to"),
+            )),
+            ParsedRecord(AssetKind.URL, "https://example.com/", "httpx", metadata={"status_code": 200}, related=(
+                AssetReference(AssetKind.IPV6, "2001:db8::1", "resolves_to"),
+            )),
+        ))
+        with self.client:
+            self.render_assets()
+            records = {record["normalized"]: record for record in self.dashboard.asset_records()}
+            ip = records["2001:db8::1"]
+            self.assertEqual(ip["ips"], "")
+            self.assertEqual(ip["hosts"], "example.com")
+            self.assertEqual(ip["urls"], "https://example.com/")
+            self.assertEqual(ip["relations"], "2")
+            self.assertEqual(records["example.com"]["ips"], "2001:db8::1")
+            elements = list(self.dashboard.assets_result_host.descendants())
+            self.assertFalse(any("record-address" in element.classes for element in elements))
+            self.assertFalse(any("record-ips" in element.classes or "record-urls" in element.classes or "record-hosts" in element.classes for element in elements))
+            self.assertEqual(sum("record-relations" in element.classes for element in elements), len(records) + 1)
+            self.dashboard.select_asset_record(ip["id"])
+            labels = [element.text for element in self.dashboard.inspector.descendants() if isinstance(element, ui.label)]
+            self.assertIn("HOSTS", labels)
+            self.assertIn("example.com", labels)
+            self.assertIn("https://example.com/", labels)
+
+    async def test_enriched_requires_relations_and_ports_without_requiring_an_ip(self):
+        origin = self.asset("https://example.com/", metadata={"ports": "443/tcp"})
+        host = self.asset("example.com", AssetKind.DOMAIN)
+        self.dashboard.asset_filters["enriched"] = True
+        self.assertEqual(self.dashboard.filtered_asset_records(), ())
+        self.store.put_relationship("asset", origin.id, "asset", host.id, "hosted_by")
+        records = self.dashboard.filtered_asset_records()
+        self.assertEqual([record["id"] for record in records], [origin.id])
+        self.assertEqual(records[0]["ips"], "")
+
+    async def test_evidence_inspector_links_open_the_correct_assets_page(self):
+        with self.store.transaction() as connection:
+            assets = [self.asset(f"https://host{index}.example.com/", connection=connection) for index in range(ASSET_PAGE_SIZE + 5)]
+        target = assets[-1]
+        self.dashboard.asset_sort_column = "name"
+        with self.client, patch.object(self.dashboard, "_show_artifact_preview", side_effect=AssertionError("unexpected artifact preview")):
+            for class_name in ("evidence-identifier", "evidence-artifact"):
+                with self.subTest(link=class_name):
+                    self.dashboard.asset_filters = {"interesting": True, "enriched": True}
+                    self.dashboard.record_scope_filters["assets"] = True
+                    self.dashboard.navigate("evidence")
+                    self.dashboard.select_evidence_asset(target.id)
+                    self.dashboard.search_query = "hide-everything"
+                    button = next(element for element in self.dashboard.inspector.descendants() if class_name in element.classes)
+                    callback = next(iter(button._event_listeners.values())).handler
+                    callback()
+                    self.assertEqual(self.dashboard.active_view, "assets")
+                    self.assertEqual(self.dashboard.selected_asset_id, target.id)
+                    self.assertEqual(self.dashboard.asset_page_index, 1)
+                    self.assertIn(target.id, {record["id"] for record in self.dashboard._visible_asset_records})
+                    self.assertFalse(any(self.dashboard.asset_filters.values()))
+                    self.assertEqual(self.dashboard.search_query, "")
+                    self.assertFalse(self.dashboard.record_scope_filters["assets"])
+            self.dashboard.navigate("evidence")
+            self.dashboard.select_evidence_asset(target.id)
+            self.assertEqual(self.dashboard.active_view, "evidence")
+            with patch("app_gui.ui.notify") as notify:
+                self.dashboard.open_asset("missing-asset")
+            notify.assert_called_once()
+            self.assertEqual(self.dashboard.active_view, "evidence")
+
+    async def test_domain_and_host_names_match_across_assets_and_evidence(self):
+        root = self.asset("example.co.uk", AssetKind.DOMAIN)
+        host = self.asset("api.example.co.uk", AssetKind.DOMAIN)
+        deeper = self.asset("deep.api.example.co.uk", AssetKind.DOMAIN)
+        with self.client:
+            self.render_assets()
+            records = {record["id"]: record for record in self.dashboard.asset_records()}
+            self.assertEqual(records[root.id]["type"], "DOMAIN")
+            for asset in (host, deeper):
+                self.assertEqual(records[asset.id]["type"], "HOST")
+                self.assertEqual(self.dashboard.evidence_node_record(asset.id)["kind"], "HOST")
+                self.assertEqual(self.store.get_asset(asset.id).id, asset.id)
+            self.assertEqual(self.dashboard.evidence_node_record(root.id)["kind"], "DOMAIN")
+            self.dashboard.search_query = "host"
+            self.assertEqual({record["id"] for record in self.dashboard.filtered_asset_records()}, {host.id, deeper.id})
+            self.dashboard.search_query = "domain"
+            self.assertEqual({record["id"] for record in self.dashboard.filtered_asset_records()}, {root.id})
+            self.dashboard.send_assets_to_module("nmap", host.id)
+            self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "api.example.co.uk")
+            self.assertEqual(records[host.id]["target_kind"], "domain")
 
     async def test_send_to_module_fills_configuration_without_starting_runs(self):
         url = self.asset("https://example.com:8443/path")

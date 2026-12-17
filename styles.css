@@ -705,10 +705,10 @@ button { font-family: inherit; }
 .record-primary-value { overflow: hidden; color: var(--text); font-size: max(10px, calc(10px * var(--font-scale))); text-overflow: ellipsis; white-space: nowrap; }
 .record-id { margin-top: 2px; color: var(--faint); font-size: max(10px, calc(8px * var(--font-scale))); letter-spacing: .08em; }
 .record-type, .record-kind, .record-state, .record-decision { color: var(--record-tone); font-weight: 700; letter-spacing: .06em; }
-.record-address, .record-object, .record-project, .record-ownership, .record-scope_anchor { color: var(--interactive); }
+.record-relations, .record-object, .record-project, .record-ownership, .record-scope_anchor { color: var(--interactive); }
 .record-source, .record-integrity, .record-duration, .record-started,
 .record-updated, .record-captured { color: var(--faint); }
-.assets-table .record-row { grid-template-columns: 32px 72px minmax(170px, 2fr) minmax(120px, 1fr) 68px 78px 72px; }
+.assets-table .record-row { grid-template-columns: 32px 72px minmax(170px, 1fr) 92px 68px 78px 72px; }
 .evidence-table .record-row { grid-template-columns: 92px minmax(160px, 2fr) minmax(120px, 1fr) 62px 68px 74px; }
 .evidence-tree { min-width: 0; border-top: 1px solid var(--line); }
 .evidence-anchor-group {
@@ -1508,7 +1508,7 @@ button { font-family: inherit; }
 @media (max-width: 760px) {
   .finding-row { grid-template-columns: 72px minmax(0, 2fr) minmax(100px, 1fr) 82px; }
   .finding-source, .finding-seen { display: none; }
-  .assets-table .record-row { grid-template-columns: 30px 64px minmax(0, 2fr) minmax(100px, 1fr) 76px; }
+  .assets-table .record-row { grid-template-columns: 30px 64px minmax(0, 1fr) 92px 76px; }
   .assets-table .record-ports, .assets-table .record-source { display: none; }
   .evidence-table .record-row { grid-template-columns: 76px minmax(0, 2fr) minmax(100px, 1fr) 68px; }
   .evidence-table .record-relations, .evidence-table .record-updated { display: none; }
@@ -1538,8 +1538,8 @@ button { font-family: inherit; }
   .record-filters { justify-content: flex-start; overflow-x: auto; white-space: nowrap; scrollbar-width: thin; }
   .run-scope-filter { margin-left: 0; }
   .evidence-filters { overflow-x: auto; }
-  .assets-table .record-row { grid-template-columns: 30px 58px minmax(0, 1fr) 72px; }
-  .assets-table .record-address { display: none; }
+  .assets-table .record-row { grid-template-columns: 30px 58px minmax(0, 1fr) 92px; }
+  .assets-table .record-scope { display: none; }
   .evidence-table .record-row { grid-template-columns: 68px minmax(0, 1fr) 64px; }
   .evidence-table .record-scope_anchor { display: none; }
   .evidence-anchor-row { grid-template-columns: 30px minmax(130px, 1fr) repeat(2, 48px); }
@@ -1579,7 +1579,7 @@ button { font-family: inherit; }
   .finding-confidence { display: none; }
   .assets-table .record-row { grid-template-columns: 30px 56px minmax(0, 1fr); }
   .evidence-table .record-row { grid-template-columns: 56px minmax(0, 1fr); }
-  .assets-table .record-scope, .evidence-table .record-artifact_count { display: none; }
+  .assets-table .record-relations, .evidence-table .record-artifact_count { display: none; }
   .runs-table .record-row { grid-template-columns: 70px minmax(0, 1fr); }
   .runs-table .record-target { display: none; }
 }

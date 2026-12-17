@@ -10,6 +10,7 @@ from .models import (
     AssetKind,
     AssetNetworkSummary,
     AssetRecord,
+    AssetRelationSummary,
     AssetReference,
     EvidenceAnchorSummary,
     EvidenceAssetLink,
@@ -28,6 +29,7 @@ from .models import (
     ScopeDisposition,
 )
 from .normalization import normalize_record, normalize_value
+from .naming import asset_kind_label
 from .parsers import (
     DnsxJsonlParser,
     EvidenceParser,
@@ -48,7 +50,7 @@ from .store import EvidenceStore, stable_id
 from .integration import ProjectRunIngestor
 
 __all__ = [
-    "AssetKind", "AssetNetworkSummary", "AssetRecord", "AssetReference", "CorrelationCandidate",
+    "AssetKind", "AssetNetworkSummary", "AssetRecord", "AssetReference", "AssetRelationSummary", "CorrelationCandidate",
     "CorrelationRule", "DATABASE_NAME", "DATABASE_SCHEMA_VERSION", "DatabaseVersionError",
     "DnsxJsonlParser", "EvidenceAnchorSummary", "EvidenceAssetLink", "EvidenceAssetSummary",
     "EvidenceKind", "EvidenceParser", "EvidencePipeline", "EvidenceRecord", "EvidenceStore",
@@ -58,5 +60,5 @@ __all__ = [
     "NmapXmlParser", "NucleiJsonlParser", "BrutepywebJsonlParser", "SqlmapTextParser",
     "NormalizedRecord", "ParsedFinding", "ParsedRecord", "ParserRegistry",
     "ProjectDatabase", "ProjectRunIngestor", "RelationshipRecord", "ScopeDisposition", "SubfinderJsonlParser",
-    "TlsxJsonlParser", "UrlHostCorrelation", "normalize_record", "normalize_value", "stable_id",
+    "TlsxJsonlParser", "UrlHostCorrelation", "asset_kind_label", "normalize_record", "normalize_value", "stable_id",
 ]

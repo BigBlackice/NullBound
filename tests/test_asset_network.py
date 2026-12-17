@@ -163,9 +163,37 @@ class AssetNetworkTests(unittest.TestCase):
         token = self.store.change_token()
         with patch.object(self.store.database, "_connect", side_effect=traced_connection):
             summary = self.store.list_asset_network_summaries(assets)
+            relations = self.store.list_asset_relation_summaries()
         self.assertEqual(len(summary), len(assets))
-        self.assertEqual(sum(statement.lstrip().startswith("SELECT") for statement in statements), 2)
+        self.assertEqual(sum(statement.lstrip().startswith("SELECT") for statement in statements), 3)
+        address = next(asset for asset in assets if asset.kind is AssetKind.IPV4)
+        self.assertEqual(relations[address.id].count, 250)
         self.assertEqual(token, self.store.change_token())
+
+    def test_relation_fields_are_bidirectional_distinct_and_exclude_self_links(self):
+        self.pipeline.ingest((ParsedRecord(
+            AssetKind.DOMAIN, "example.com", "fixture", related=(
+                AssetReference(AssetKind.IPV4, "192.0.2.1", "resolves_to"),
+                AssetReference(AssetKind.IPV6, "2001:db8::1", "resolves_to"),
+                AssetReference(AssetKind.URL, "https://example.com/", "links_to"),
+                AssetReference(AssetKind.TECHNOLOGY, "nginx", "uses_technology"),
+            ),
+        ),))
+        assets = {asset.normalized_key: asset for asset in self.store.list_assets()}
+        host, ip = assets["example.com"], assets["192.0.2.1"]
+        self.store.put_relationship("asset", host.id, "asset", host.id, "self")
+        self.store.put_relationship("asset", host.id, "asset", ip.id, "another_relation")
+        self.store.put_relationship("asset", ip.id, "asset", host.id, "reverse")
+        self.store.put_relationship("finding", "not-an-asset", "asset", host.id, "finding")
+        self.store.put_relationship("asset", host.id, "asset", "missing-asset", "orphan")
+        result = self.store.list_asset_relation_summaries()
+        self.assertEqual(result[host.id].count, 4)
+        self.assertEqual(result[host.id].ips, ("192.0.2.1", "2001:db8::1"))
+        self.assertEqual(result[host.id].urls, ("https://example.com/",))
+        self.assertEqual(result[host.id].hosts, ())
+        self.assertEqual(result[ip.id].count, 1)
+        self.assertEqual(result[ip.id].hosts, ("example.com",))
+        self.assertEqual(result[ip.id].ips, ())
 
 
 if __name__ == "__main__":

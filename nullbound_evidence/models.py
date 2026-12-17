@@ -128,6 +128,14 @@ class AssetRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class AssetRelationSummary:
+    count: int = 0
+    ips: tuple[str, ...] = ()
+    urls: tuple[str, ...] = ()
+    hosts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class AssetNetworkSummary:
     addresses: tuple[str, ...] = ()
     ports: tuple[str, ...] = ()

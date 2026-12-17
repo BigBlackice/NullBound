@@ -43,6 +43,15 @@ Brutepyweb is bundled. External tools are Subfinder, dnsx, Nmap, ProjectDiscover
 
 At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. Linux setup tries apt/dnf/pacman packages first, then upstream Go/Git installs in `.nullbound-tools`; Windows uses `scripts/setup-tools.ps1`. Package installs may require sudo or administrator approval. Declining, installation failures, or non-interactive launches do not prevent startup. Existing tools on `PATH` take priority over local fallbacks.
 
+If Mullvad blocks dnsx's public resolvers, run [dnsx-mullvad-dns.ps1](scripts/dnsx-mullvad-dns.ps1) on the host running Mullvad. Enable it before using dnsx in the VM, then restore afterward:
+
+```powershell
+.\scripts\dnsx-mullvad-dns.ps1 Enable
+.\scripts\dnsx-mullvad-dns.ps1 Restore
+```
+
+The helper uses the [official Mullvad CLI](https://mullvad.net/en/help/how-use-mullvad-cli) and the eight [dnsx 1.3.1 default resolvers](https://github.com/projectdiscovery/dnsx/blob/v1.3.1/libs/dnsx/dnsx.go) from Cloudflare, Google, Quad9, and OpenDNS. It replaces the host's custom DNS list and overrides Mullvad content blockers while enabled. Restore selects Mullvad default DNS with ad blocking, as the original helper did. NullBound never runs it automatically.
+
 ## Using NullBound
 
 - Choose a tool in **Launchpad**, enter a target, and review the command before running it. Follow the live output and find logs and artifacts in **Runs**.
@@ -53,9 +62,11 @@ At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. 
 
 In **Assets**, use **Actions** or right-click a row to send targets to Nmap or FFUF, or mark them **Interesting** for follow-up. Nmap accepts network targets; URL assets use their hostname. FFUF accepts HTTP/S URL assets and asks you to review multiple URLs before creating one run per URL. Review the profile and arguments in Launchpad first.
 
-The funnel button filters for **Enriched** (all six asset columns have values) and **Interesting** assets. Both filters work alongside search and scope. The table's header checkbox selects all matching assets across pages. Interesting labels are saved in the project; removing the label does not remove evidence.
+The funnel button filters for **Enriched** (at least one relation, populated ports, and the other table values) and **Interesting** assets. Both filters work alongside search and scope. The table's header checkbox selects all matching assets across pages. Interesting labels are saved in the project; removing the label does not remove evidence.
 
-Address and Ports use recorded DNS links and successful probe/scan results, with ports shown as `443/tcp` or `53/udp`. Nmap ports populate the scanned IP and explicitly supplied hostname; they are not assigned to other domains sharing that IP.
+Relations counts distinct directly linked assets. Related IPs, URLs, and hosts are kept in the inspector. IP details and Ports use recorded DNS links and successful probe/scan results, with ports shown as `443/tcp` or `53/udp`. Nmap ports populate the scanned IP and explicitly supplied hostname; they are not assigned to other domains sharing that IP.
+
+Types show **Domain** for registered-domain names such as `example.com` or `example.co.uk`, and **Host** for subdomains such as `api.example.co.uk`. Assets and Evidence use the same naming, based on a bundled public-suffix snapshot with no runtime downloads.
 
 Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
