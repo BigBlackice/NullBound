@@ -544,6 +544,43 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             notify.assert_called_once()
             self.assertEqual(self.dashboard.active_view, "evidence")
 
+    async def test_related_asset_clicks_leave_evidence_and_select_the_linked_asset(self):
+        with self.store.transaction() as connection:
+            assets = [self.asset(f"https://host{index}.example.com/", connection=connection)
+                      for index in range(ASSET_PAGE_SIZE + 5)]
+        origin = self.asset("origin.example.com", AssetKind.DOMAIN)
+        target = assets[-1]
+        self.store.put_relationship("asset", origin.id, "asset", target.id, "hosted_by")
+        self.dashboard.asset_sort_column = "name"
+        with self.client:
+            for surface in ("inspector", "expanded-links"):
+                with self.subTest(surface=surface):
+                    self.dashboard.navigate("evidence")
+                    self.dashboard.select_evidence_asset(origin.id)
+                    if surface == "inspector":
+                        host = self.dashboard.inspector
+                        label = f"Open asset {target.id}"
+                    else:
+                        anchor = self.dashboard.evidence_anchor_records()[0]
+                        self.dashboard.toggle_evidence_anchor(anchor["id"])
+                        self.dashboard.toggle_evidence_asset_links(origin.id)
+                        host = self.dashboard.evidence_result_host
+                        label = f"Open linked asset {target.display_name}"
+                    button = next(element for element in host.descendants()
+                                  if element._props.get("aria-label") == label)
+                    self.dashboard.asset_filters = {"interesting": True, "enriched": True}
+                    self.dashboard.record_scope_filters["assets"] = True
+                    self.dashboard.search_query = "hide-everything"
+                    listener = next(value for value in button._event_listeners.values() if value.type == "click")
+                    button._handle_event({"listener_id": listener.id, "args": []})
+                    self.assertEqual(self.dashboard.active_view, "assets")
+                    self.assertEqual(self.dashboard.selected_asset_id, target.id)
+                    self.assertEqual(self.dashboard.asset_page_index, 1)
+                    self.assertIn(target.id, self.dashboard._row_elements["assets"])
+                    self.assertFalse(any(self.dashboard.asset_filters.values()))
+                    self.assertEqual(self.dashboard.search_query, "")
+                    self.assertFalse(self.dashboard.record_scope_filters["assets"])
+
     async def test_domain_and_host_names_match_across_assets_and_evidence(self):
         root = self.asset("example.co.uk", AssetKind.DOMAIN)
         host = self.asset("api.example.co.uk", AssetKind.DOMAIN)

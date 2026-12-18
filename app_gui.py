@@ -3266,7 +3266,7 @@ class DashboardUI:
             for link in links:
                 with ui.element("button").classes("evidence-linked-row").props(
                     f'type=button aria-label="Open linked asset {link.asset.display_name}"'
-                ).on("click", partial(self.select_evidence_asset, link.asset.id)):
+                ).on("click", partial(self.open_asset, link.asset.id)):
                     ui.label("↳").classes("evidence-link-glyph")
                     ui.label(link.relation.replace("_", " ").upper()).classes("evidence-link-relation")
                     ui.label(asset_kind_label(link.asset.kind, link.asset.normalized_key)).classes("evidence-linked-kind")
