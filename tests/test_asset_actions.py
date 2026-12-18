@@ -17,7 +17,7 @@ from app_gui import ASSET_PAGE_SIZE, DashboardUI
 from nullbound_evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord, ProjectRunIngestor, normalize_record
 from nullbound_evidence.database import MIGRATIONS, ProjectDatabase
 from nullbound_execution import ArtifactRecord, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
-from nullbound_modules.asset_handoff import asset_module_target, ffuf_batch_requests
+from nullbound_modules.asset_handoff import asset_module_target, asset_module_targets, ffuf_batch_requests
 from nullbound_projects import ProjectStore, ProjectWorkspace
 from nullbound_scope import ExecutionContext, ScopeDocument, ScopeStatus, ScopeStore, ScopeValidationError, Target, TargetSelection
 from recon_modules import load_default_catalog
@@ -157,6 +157,69 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                              project_id=self.project.id, project_name=self.project.name),
             options=(("wordlist", str(wordlist)), ("recursion_depth", "1")), additional_arguments=("-t", "2"),
         )
+
+    async def test_interactive_asset_loading_is_paged_and_only_selected_details_load(self):
+        with self.store.transaction() as connection:
+            for index in range(ASSET_PAGE_SIZE + 3):
+                self.asset(f"https://host{index}.example.com/", connection=connection)
+        with (
+            self.client,
+            patch.object(self.dashboard, "asset_records", side_effect=AssertionError("full asset load")),
+            patch.object(self.store, "asset_related_details", wraps=self.store.asset_related_details) as details,
+        ):
+            self.render_assets()
+            self.assertEqual(len(self.dashboard._visible_asset_records), ASSET_PAGE_SIZE)
+            self.assertEqual(details.call_count, 1)
+            result_host = self.dashboard.assets_result_host.id
+            self.dashboard.change_asset_page(1)
+            self.assertEqual(len(self.dashboard._visible_asset_records), 3)
+            self.assertEqual(details.call_count, 2)
+            self.dashboard.set_search_query(SimpleNamespace(value="host1.example.com"))
+            self.assertEqual(self.dashboard.assets_result_host.id, result_host)
+            self.assertEqual(len(self.dashboard._visible_asset_records), 1)
+            self.assertEqual(details.call_count, 3)
+            self.dashboard.toggle_inspector_collapsed()
+            self.dashboard.set_search_query(SimpleNamespace(value="host2.example.com"))
+            self.assertEqual(details.call_count, 3)
+            self.dashboard.toggle_inspector_collapsed()
+            self.assertEqual(details.call_count, 4)
+
+    async def test_evidence_expansion_preserves_sibling_roots_and_asset_rows(self):
+        ScopeStore(self.project.path).add_rules(
+            tuple(Target.parse(f"*.{name}.com") for name in ("one", "two", "three")),
+            scope_status=ScopeStatus.ALLOWED,
+        )
+        self.dashboard.active_evidence_store()
+        EvidencePipeline(self.store).ingest(tuple(ParsedRecord(
+            AssetKind.DOMAIN, f"host{index}.{name}.com", "dnsx", related=(
+                AssetReference(AssetKind.IPV4, "192.0.2.1", "resolves_to"),
+            ),
+        ) for name in ("one", "two", "three") for index in range(2)),
+            scope=ScopeStore(self.project.path).load())
+        with self.client:
+            self.dashboard.active_view = "evidence"
+            self.dashboard.render_workspace()
+            self.dashboard.render_inspector()
+            anchors = {record["label"]: record["id"] for record in self.dashboard.evidence_anchor_records()}
+            stable = self.dashboard._evidence_anchor_hosts[anchors["three.com"]]
+            descendants = tuple(item.id for item in stable.descendants())
+            with patch.object(self.dashboard, "refresh_evidence_results", side_effect=AssertionError("whole list rebuilt")):
+                self.dashboard.toggle_evidence_anchor(anchors["one.com"])
+                self.assertEqual(tuple(item.id for item in stable.descendants()), descendants)
+                rows = dict(self.dashboard._row_elements["evidence_assets"])
+                asset_id, sibling = tuple(rows)[:2]
+                sibling_elements = tuple(item.id for item in rows[sibling].descendants())
+                self.dashboard.toggle_evidence_asset_links(asset_id)
+                self.assertEqual(tuple(item.id for item in rows[sibling].descendants()), sibling_elements)
+                self.dashboard.toggle_evidence_asset_links(asset_id)
+                self.dashboard.toggle_evidence_anchor(anchors["two.com"])
+                self.assertEqual(tuple(item.id for item in stable.descendants()), descendants)
+                self.dashboard.toggle_evidence_bucket(anchors["two.com"], "addresses")
+                self.dashboard.change_evidence_bucket_page(1)
+                self.assertEqual(tuple(item.id for item in stable.descendants()), descendants)
+            result_host = self.dashboard.evidence_result_host.id
+            self.dashboard.set_search_query(SimpleNamespace(value="host0"))
+            self.assertEqual(self.dashboard.evidence_result_host.id, result_host)
 
     async def test_filters_compose_and_enriched_requires_every_column(self):
         complete = {"address": "192.0.2.1", "ports": "443"}
@@ -317,6 +380,38 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.set_assets_interesting(False)
             self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], [third.id])
 
+    async def test_mixed_selection_disables_incompatible_actions_in_both_menus(self):
+        url = self.asset("https://example.com/")
+        ip = self.asset("192.0.2.1", AssetKind.IPV4)
+        email = self.asset("user@example.com", AssetKind.EMAIL)
+        with self.client:
+            self.render_assets()
+            self.dashboard.selected_asset_ids = {url.id, ip.id}
+            action_menu = next(item for item in self.dashboard.workspace.descendants() if "asset-action-menu" in item.classes)
+            context_menu = next(item for item in self.dashboard._row_elements["assets"][url.id].descendants()
+                                if "asset-context-menu" in item.classes)
+            def items(menu):
+                return {"nmap" if next(iter(item))._text == "SEND TO Nmap" else "ffuf": item
+                        for item in menu.descendants() if isinstance(item, ui.menu_item)
+                        and next(iter(item))._text in {"SEND TO Nmap", "SEND TO FFUF"}}
+            for menu, asset_id in ((action_menu, None), (context_menu, url.id)):
+                listener = next(listener for listener in menu._event_listeners.values() if listener.type == "beforeShow")
+                actions = items(menu)
+                listener.handler()
+                self.assertTrue(actions["nmap"].enabled)
+                self.assertFalse(actions["ffuf"].enabled)
+            self.dashboard.selected_asset_ids.add(email.id)
+            self.dashboard._update_asset_action_menu(items(action_menu))
+            self.assertTrue(all(not item.enabled for item in items(action_menu).values()))
+            # Right-clicking an unselected row acts on that row alone.
+            self.dashboard.selected_asset_ids = {ip.id, email.id}
+            self.dashboard._update_asset_action_menu(items(context_menu), url.id)
+            self.assertTrue(all(item.enabled for item in items(context_menu).values()))
+            # Stale selections cannot silently discard deleted assets.
+            self.dashboard.selected_asset_ids = {url.id, "missing"}
+            self.dashboard._update_asset_action_menu(items(action_menu))
+            self.assertTrue(all(not item.enabled for item in items(action_menu).values()))
+
     async def test_network_projection_is_cached_until_new_evidence_arrives(self):
         asset = self.asset("https://cached.example.com/")
         with self.client, patch.object(self.store, "list_asset_network_summaries", wraps=self.store.list_asset_network_summaries) as summarize:
@@ -372,7 +467,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                 ),
             ))
             record = next(item for item in self.dashboard._visible_asset_records if item["id"] == original.id)
-            self.assertEqual(record["ips"], "192.0.2.5")
+            self.assertEqual(self.store.asset_related_details(record["id"])["ips"], "192.0.2.5")
             self.assertEqual(record["ports"], "22/tcp, 443/tcp")
             self.assertIn("NMAP", record["source"])
             self.assertIn("RUN-NMAP", record["provenance"])
@@ -477,11 +572,19 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
         with self.client, patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
             self.render_assets()
             self.dashboard.selected_asset_ids = {url.id, domain.id, unrelated.id}
+            selected_module = self.dashboard.selected_module_id
+            self.dashboard.send_assets_to_module("nmap")
+            self.assertEqual(self.dashboard.selected_module_id, selected_module)
+            self.assertEqual(self.dashboard.active_view, "assets")
+            self.dashboard.selected_asset_ids = {url.id, domain.id}
             self.dashboard.send_assets_to_module("nmap")
             self.assertEqual(self.dashboard.selected_module.adapter, "nmap")
             self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "example.com")
             self.assertEqual(self.dashboard.active_project_id, self.project.id)
             self.assertEqual(self.dashboard.active_view, "launchpad")
+            self.dashboard.send_assets_to_module("ffuf", url.id)
+            self.assertEqual(self.dashboard.selected_module.adapter, "nmap")
+            self.dashboard.selected_asset_ids = {url.id}
             self.dashboard.send_assets_to_module("ffuf", url.id)
             self.assertEqual(self.dashboard.selected_module.adapter, "ffuf")
             self.assertEqual(self.dashboard.direct_targets[self.dashboard.selected_module_id], "https://example.com:8443/path")

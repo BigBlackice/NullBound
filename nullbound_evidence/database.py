@@ -7,11 +7,11 @@ from pathlib import Path
 import sqlite3
 from typing import Iterator
 
-from .naming import asset_kind_label
+from .naming import asset_kind_label, natural_compare
 
 
 DATABASE_NAME = "project.db"
-DATABASE_SCHEMA_VERSION = 2
+DATABASE_SCHEMA_VERSION = 3
 
 
 MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
@@ -130,6 +130,56 @@ MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (2, (
         "ALTER TABLE assets ADD COLUMN interesting INTEGER NOT NULL DEFAULT 0 CHECK(interesting IN (0, 1))",
     )),
+    (3, (
+        "CREATE INDEX assets_anchor_page ON assets(matched_rule_id, kind, display_name COLLATE NOCASE, id) WHERE scope_disposition != 'denied'",
+        "CREATE INDEX findings_asset ON findings(asset_id)",
+        "CREATE INDEX assets_default_page ON assets(interesting DESC, last_seen_at DESC, id)",
+        "DROP INDEX relationships_target",
+        "CREATE INDEX relationships_target ON relationships(target_type, target_id, source_type, source_id)",
+        "CREATE TABLE view_revisions (name TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0)",
+        *tuple(f"INSERT INTO view_revisions(name) VALUES ('{name}')" for name in (
+            'assets', 'labels', 'asset_scope', 'evidence_records', 'relationships',
+            'findings', 'scope_rules', 'network', 'asset_identity',
+        )),
+        *tuple(
+            f"CREATE TRIGGER revision_{table}_{event.lower()} AFTER {event} ON {table} BEGIN "
+            f"UPDATE view_revisions SET version = version + 1 WHERE name = '{table}'; END"
+            for table in ('evidence_records', 'relationships', 'findings', 'scope_rules')
+            for event in ('INSERT', 'UPDATE', 'DELETE')
+        ),
+        *tuple(
+            f"CREATE TRIGGER revision_assets_{event.lower()} AFTER {event} ON assets BEGIN "
+            "UPDATE view_revisions SET version = version + 1 WHERE name IN "
+            "('assets', 'asset_identity'); END"
+            for event in ('INSERT', 'DELETE')
+        ),
+        *tuple(
+            f"CREATE TRIGGER revision_assets_{name}_update AFTER UPDATE ON assets "
+            f"WHEN {condition} BEGIN UPDATE view_revisions SET version = version + 1 "
+            f"WHERE name = '{name}'; END"
+            for name, condition in (
+                ('assets', "OLD.kind IS NOT NEW.kind OR OLD.normalized_key IS NOT NEW.normalized_key "
+                 "OR OLD.original_value IS NOT NEW.original_value OR OLD.display_name IS NOT NEW.display_name "
+                 "OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.last_seen_at IS NOT NEW.last_seen_at "
+                 "OR OLD.first_seen_at IS NOT NEW.first_seen_at"),
+                ('network', "OLD.kind IS NOT NEW.kind OR OLD.normalized_key IS NOT NEW.normalized_key "
+                 "OR OLD.metadata_json IS NOT NEW.metadata_json"),
+                ('labels', "OLD.interesting IS NOT NEW.interesting"),
+                ('asset_scope', "OLD.scope_disposition IS NOT NEW.scope_disposition OR OLD.review_required IS NOT NEW.review_required "
+                 "OR OLD.matched_rule_id IS NOT NEW.matched_rule_id OR OLD.ownership_confidence IS NOT NEW.ownership_confidence"),
+            )
+        ),
+        """CREATE TABLE asset_network_cache (
+            asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+            addresses_json TEXT NOT NULL, ports TEXT NOT NULL,
+            source TEXT NOT NULL, provenance TEXT NOT NULL
+        )""",
+        """CREATE TABLE asset_relation_cache (
+            asset_id TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+            count INTEGER NOT NULL
+        )""",
+        "CREATE TABLE view_cache_versions (name TEXT PRIMARY KEY, token TEXT NOT NULL)",
+    )),
 )
 
 
@@ -150,6 +200,8 @@ class ProjectDatabase:
         connection = sqlite3.connect(self.path, timeout=5)
         connection.row_factory = sqlite3.Row
         connection.create_function("asset_kind_label", 2, asset_kind_label, deterministic=True)
+        connection.create_collation("NATURAL_ORDER", natural_compare)
+        connection.create_function("casefold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA busy_timeout = 5000")
         return connection

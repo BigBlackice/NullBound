@@ -25,7 +25,7 @@ from nullbound_modules import (
     builtin_stage_profiles,
     register_stage_profiles,
 )
-from nullbound_modules.asset_handoff import asset_module_target, ffuf_batch_requests
+from nullbound_modules.asset_handoff import asset_module_targets, ffuf_batch_requests
 from nullbound_execution import (
     SECLISTS_PASSWORD_ROOT, SECLISTS_WEB_CONTENT_ROOT, ExecutionError,
     ExecutionManager, ProxyConfig, RunEvent, RunManifest, RunRequest, ToolHealth,
@@ -249,9 +249,6 @@ class DashboardUI:
         self.settings_module_edits: dict[str, dict[str, str]] = {}
         self.module_health: dict[str, ToolHealth] = {}
         self.run_state_filter = "ALL"
-        self.attack_confirmations = {
-            module.id: False for module in modules if module.eyebrow == "attack"
-        }
         self._pending_project: tuple[str, Path] | None = None
         settings = self.settings_store.settings
         self.execution_manager = execution_manager or ExecutionManager(
@@ -376,7 +373,14 @@ class DashboardUI:
         loader,
     ) -> tuple[dict[str, object], ...]:
         """Reuse immutable view adapters until the project database changes."""
-        token = (self.active_project_id, store.change_token())
+        dependencies = {
+            "assets": ("assets", "labels", "asset_scope", "evidence_records", "relationships"),
+            "evidence": ("assets", "asset_scope", "evidence_records", "relationships"),
+            "evidence_anchors": ("assets", "asset_scope", "evidence_records", "findings", "scope_rules"),
+            "findings": ("assets", "asset_scope", "findings"),
+            "scope": ("scope_rules",),
+        }
+        token = (self.active_project_id, store.view_token(*dependencies[view_id]))
         cache = getattr(self, "_project_record_cache", {})
         cached = cache.get(view_id)
         if cached is not None and cached[0] == token:
@@ -407,47 +411,25 @@ class DashboardUI:
             return ()
 
         def load() -> tuple[dict[str, str], ...]:
-            records: list[dict[str, str]] = []
-            provenance = store.list_asset_provenance(include_denied=True)
-            assets = store.list_assets(include_denied=True)
-            network = store.list_asset_network_summaries(assets)
-            relations = store.list_asset_relation_summaries()
-            network_text: dict[int, str] = {}
-            for asset in assets:
-                source_items, run_items = provenance.get(asset.id, ((), ()))
-                summary = network.get(asset.id)
-                related = relations.get(asset.id)
-                ips = related.ips if related else ()
-                port_text = ""
-                if summary:
-                    ips = tuple(dict.fromkeys((*summary.addresses, *ips)))
-                    if id(summary) not in network_text:
-                        network_text[id(summary)] = ", ".join(summary.ports)
-                    port_text = network_text[id(summary)]
-                    source_items = tuple(dict.fromkeys((*source_items, *summary.sources)))
-                    run_items = tuple(dict.fromkeys((*run_items, *summary.run_ids)))
-                sources = ", ".join(item.upper() for item in source_items) or "—"
-                run_ids = ", ".join(run_items)
-                metadata = dict(asset.metadata)
-                records.append({
-                    "id": asset.id, "type": asset_kind_label(asset.kind, asset.normalized_key), "name": asset.display_name,
-                    "target_kind": asset.kind.value, "normalized": asset.normalized_key,
-                    "ips": ", ".join(value for value in ips if value != asset.normalized_key),
-                    "urls": ", ".join(related.urls) if related else "",
-                    "hosts": ", ".join(related.hosts) if related else "",
-                    "relations": str(related.count if related else 0),
-                    "ports": port_text or str(metadata.get("ports", "—")),
-                    "scope": self._scope_label(asset.scope.value), "source": sources,
-                    "scope_rule": asset.matched_rule_id or "",
-                    "first_seen": asset.first_seen_at, "last_seen": asset.last_seen_at,
-                    "technology": str(metadata.get("technology", "—")),
-                    "provenance": run_ids or sources,
-                    "notes": str(metadata.get("notes", "")),
-                    "interesting": "INTERESTING" if asset.interesting else "",
-                })
-            return tuple(records)
+            # Interactive tables use database pages; keep full reads explicit.
+            records = []
+            page_index = 0
+            while True:
+                page, total, _ = store.asset_view_page(page_index=page_index, page_size=200)
+                records.extend({**record, **store.asset_related_details(record["id"])} for record in page)
+                if len(records) >= total:
+                    return tuple(records)
+                page_index += 1
 
-        return self._cached_project_records("assets", store, load)  # type: ignore[return-value]
+        return self._cached_project_records("assets", store, load)
+
+    def _asset_view_filters(self) -> dict[str, object]:
+        filters = getattr(self, "asset_filters", {})
+        return {
+            "query": self.search_query, "scope": self._scope_filter_state("assets"),
+            "enriched": filters.get("enriched", False), "interesting": filters.get("interesting", False),
+            "sort_column": self.asset_sort_column, "descending": self.asset_sort_descending,
+        }
 
     def filtered_asset_records(self) -> tuple[dict[str, str], ...]:
         records = self._filter_records_by_scope(
@@ -943,17 +925,15 @@ class DashboardUI:
             selection = str(record["title"]).upper() if record else ""
         elif self.active_view == "assets":
             record = next(
-                (item for item in self.filtered_asset_records()
-                 if item["id"] == self.selected_asset_id),
-                None,
+                (item for item in getattr(self, "_visible_asset_records", ())
+                 if item["id"] == self.selected_asset_id), None,
             )
             selection = str(record["name"]).upper() if record else ""
         elif self.active_view == "evidence":
             if self.selected_evidence_id:
                 try:
-                    selection = str(
-                        self.evidence_node_record(self.selected_evidence_id)["identifier"]
-                    ).upper()
+                    store = self.active_evidence_store()
+                    selection = store.get_asset(self.selected_evidence_id).display_name.upper() if store else ""
                 except KeyError:
                     selection = ""
             if not selection:
@@ -1205,7 +1185,9 @@ class DashboardUI:
         if project is None:
             ui.notify("Open a project before adding assets to scope", type="warning")
             return
-        records = {record["id"]: record for record in self.asset_records()}
+        store = self.active_evidence_store()
+        records = {asset.id: {"target_kind": asset.kind.value, "normalized": asset.normalized_key}
+                   for asset in store.get_assets(asset_ids)} if store else {}
         targets: list[Target] = []
         unsupported = 0
         for asset_id in dict.fromkeys(asset_ids):
@@ -1253,9 +1235,32 @@ class DashboardUI:
             return (asset_id,)
         return tuple(sorted(self.selected_asset_ids))
 
+    def _asset_action_records(self, asset_id: str | None = None) -> tuple[dict[str, str], ...]:
+        ids = self._asset_action_ids(asset_id)
+        store = self.active_evidence_store()
+        assets = store.get_assets(ids) if store else ()
+        if len(assets) != len(ids):
+            return ()
+        return tuple({"target_kind": asset.kind.value, "normalized": asset.normalized_key} for asset in assets)
+
+    def _update_asset_action_menu(self, items, asset_id: str | None = None) -> None:
+        records = self._asset_action_records(asset_id)
+        available = {module.adapter for module in self.module_catalog.modules}
+        for adapter, item in items.items():
+            try:
+                asset_module_targets(records, adapter)
+                compatible = adapter in available
+            except (ScopeValidationError, ValueError):
+                compatible = False
+            item.set_enabled(compatible)
+
     def render_asset_actions(self, asset_id: str | None = None) -> None:
+        items = {}
         for adapter, label in (("nmap", "Nmap"), ("ffuf", "FFUF")):
-            ui.menu_item(f"SEND TO {label}", partial(self.send_assets_to_module, adapter, asset_id))
+            items[adapter] = ui.menu_item(f"SEND TO {label}", partial(self.send_assets_to_module, adapter, asset_id))
+            items[adapter].disable()
+        # Check only the menu being opened, rather than loading selected assets for every row.
+        ui.context.slot.parent.on("before-show", partial(self._update_asset_action_menu, items, asset_id))
         ui.menu_item("MARK INTERESTING", partial(self.set_assets_interesting, True, asset_id))
         ui.menu_item("REMOVE INTERESTING", partial(self.set_assets_interesting, False, asset_id))
 
@@ -1266,32 +1271,16 @@ class DashboardUI:
         if module is None:
             ui.notify("This module is unavailable", type="warning")
             return
-        selected = set(self._asset_action_ids(asset_id))
-        targets: dict[str, Target] = {}
-        skipped = 0
-        for record in self.asset_records():
-            if record["id"] not in selected:
-                continue
-            try:
-                target = asset_module_target(record, adapter)
-            except (ScopeValidationError, ValueError):
-                skipped += 1
-                continue
-            targets.setdefault(target.normalized, target)
-        if not targets:
-            ui.notify(
-                "Select HTTP/S URL assets for FFUF" if adapter == "ffuf"
-                else "Select domain, IP, CIDR, or URL assets for Nmap",
-                type="warning",
-            )
+        try:
+            targets = asset_module_targets(self._asset_action_records(asset_id), adapter)
+        except (ScopeValidationError, ValueError):
+            ui.notify(f"Every selected asset must be compatible with {module.bin}", type="warning")
             return
-        self.direct_targets[module.id] = "\n".join(targets)
+        self.direct_targets[module.id] = "\n".join(target.normalized for target in targets)
         self.target_modes[module.id] = "direct"
         self.selected_module_id = module.id
         self.inspector_collapsed = False
         self.update_inspector_layout()
-        if skipped:
-            ui.notify(f"Skipped {skipped} incompatible asset(s)", type="warning")
         self.navigate("launchpad")
 
     def set_assets_interesting(self, interesting: bool, asset_id: str | None = None) -> None:
@@ -1617,7 +1606,13 @@ class DashboardUI:
             self.asset_page_index = 0
         elif self.active_view in getattr(self, "record_page_indexes", {}):
             self.record_page_indexes[self.active_view] = 0
-        if self.active_view in FUNCTIONAL_VIEWS:
+        if self.active_view == "assets" and hasattr(self, "assets_result_host"):
+            self.refresh_asset_results()
+            self.render_inspector()
+        elif self.active_view == "evidence" and hasattr(self, "evidence_result_host"):
+            self.refresh_evidence_results()
+            self.render_inspector()
+        elif self.active_view in FUNCTIONAL_VIEWS:
             self.render_workspace()
 
     def set_run_state_filter(self, state: str) -> None:
@@ -1715,13 +1710,6 @@ class DashboardUI:
         module = self.selected_module
         project = self.active_project
         try:
-            if (
-                module.adapter in {"sqlmap", "brutepyweb"}
-                and not self.attack_confirmations.get(module.id)
-            ):
-                raise ScopeValidationError(
-                    "confirm authorization and the stateful attack before launching"
-                )
             selection = self._target_selection(module)
             rules = ScopeStore(project.path).load().rules if project else ()
             evaluations = evaluate_targets(selection.targets, rules, enforce=self.scope_enforced)
@@ -1756,8 +1744,6 @@ class DashboardUI:
             return
 
         self._activate_run(run)
-        if module.id in self.attack_confirmations:
-            self.attack_confirmations[module.id] = False
         ui.notify(f"Started {run.id}", type="positive")
 
     def review_ffuf_batch(self, request: RunRequest, project_path: Path | None) -> None:
@@ -2364,7 +2350,7 @@ class DashboardUI:
         store = self.active_evidence_store()
         counts = {}
         if store is not None:
-            token = (self.active_project_id, store.change_token())
+            token = (self.active_project_id, store.view_token("assets", "findings", "evidence_records", "scope_rules"))
             cached = getattr(self, "_navigation_count_cache", None)
             if cached is None or cached[0] != token:
                 cached = (token, store.navigation_counts())
@@ -2715,7 +2701,6 @@ class DashboardUI:
 
     # === START: PROJECT RECORD VIEWS ===
     def render_assets_workspace(self) -> None:
-        records = self.filtered_asset_records()
         self.render_workspace_breadcrumb()
         with ui.element("div").classes("title-row"):
             ui.label("Assets").classes("page-title")
@@ -2754,7 +2739,7 @@ class DashboardUI:
                     self.render_asset_actions()
                     ui.menu_item("CLEAR SELECTION", self.clear_asset_selection)
         self.assets_result_host = ui.element("div").classes("asset-results")
-        self.refresh_asset_results(records)
+        self.refresh_asset_results()
 
     def open_asset(self, asset_id: str) -> None:
         with self._client or ui.context.client:
@@ -2768,12 +2753,14 @@ class DashboardUI:
                 ui.notify("This asset no longer exists", type="warning")
                 return
             self.search_query = ""
-            records = self.filtered_asset_records()
-            if not any(record["id"] == asset_id for record in records):
+            position = store.asset_view_position(asset_id, **self._asset_view_filters())
+            if position is None:
                 self.asset_filters = {"enriched": False, "interesting": False}
                 self.record_scope_filters["assets"] = False
-                records = self.filtered_asset_records()
-            position = next(index for index, record in enumerate(records) if record["id"] == asset_id)
+                position = store.asset_view_position(asset_id, **self._asset_view_filters())
+            if position is None:
+                ui.notify("This asset no longer exists", type="warning")
+                return
             self.asset_page_index = position // ASSET_PAGE_SIZE
             self.selected_asset_id = asset_id
             self.inspector_collapsed = False
@@ -2800,9 +2787,8 @@ class DashboardUI:
         self.refresh_asset_results()
 
     def toggle_visible_asset_selection(self, event: events.ValueChangeEventArguments) -> None:
-        visible_ids = {
-            record["id"] for record in self.filtered_asset_records()
-        }
+        store = self.active_evidence_store()
+        visible_ids = set(store.asset_view_ids(**self._asset_view_filters())) if store else set()
         if event.value:
             self.selected_asset_ids.update(visible_ids)
         else:
@@ -2874,29 +2860,34 @@ class DashboardUI:
         self.refresh_asset_results()
         self.render_inspector()
 
-    def refresh_asset_results(
-        self, records: tuple[dict[str, str], ...] | None = None
-    ) -> None:
+    def refresh_asset_results(self) -> None:
         if not hasattr(self, "assets_result_host"):
             return
-        filtered_records = records if records is not None else self.filtered_asset_records()
+        store = self.active_evidence_store()
+        if store is None:
+            visible_records, total, self.asset_page_index = (), 0, 0
+            selected_count = 0
+        else:
+            filters = self._asset_view_filters()
+            visible_records, total, self.asset_page_index = store.asset_view_page(
+                page_index=self.asset_page_index, page_size=ASSET_PAGE_SIZE, **filters
+            )
+            selected_count = store.asset_view_selected_count(self.selected_asset_ids, **filters)
+        page_count = max(1, (total + ASSET_PAGE_SIZE - 1) // ASSET_PAGE_SIZE)
+        start = self.asset_page_index * ASSET_PAGE_SIZE
         visible_sets = getattr(self, "_visible_record_sets", {})
-        visible_sets["assets"] = filtered_records
+        visible_sets["assets"] = visible_records
         self._visible_record_sets = visible_sets
-        visible_records, self.asset_page_index, page_count, start = self._asset_page(
-            filtered_records, self.asset_page_index
-        )
         self._visible_asset_records = visible_records
         visible_ids = {record["id"] for record in visible_records}
-        filtered_ids = {record["id"] for record in filtered_records}
         if self.selected_asset_id not in visible_ids:
             self.selected_asset_id = visible_records[0]["id"] if visible_records else None
         self.update_workspace_breadcrumb()
         if hasattr(self, "assets_index_label"):
             end = start + len(visible_records)
             self.assets_index_label.set_text(
-                f"{start + 1:,}-{end:,} / {len(filtered_records):,} RECORDS"
-                if filtered_records else "0 / 0 RECORDS"
+                f"{start + 1:,}-{end:,} / {total:,} RECORDS"
+                if total else "0 / 0 RECORDS"
             )
         if hasattr(self, "asset_page_label"):
             self.asset_page_label.set_text(
@@ -2918,13 +2909,13 @@ class DashboardUI:
             with ui.element("section").classes("record-table assets-table"):
                 with ui.element("div").classes("record-row record-header"):
                     select_all = ui.checkbox(
-                        value=(True if filtered_ids and filtered_ids <= self.selected_asset_ids
-                               else None if filtered_ids & self.selected_asset_ids else False),
+                        value=(True if total and selected_count == total
+                               else None if selected_count else False),
                         on_change=self.toggle_visible_asset_selection,
                     ).props('dense aria-label="Select all matching assets, including other pages"').classes(
                         "record-cell asset-select-cell"
                     )
-                    if not filtered_ids:
+                    if not total:
                         select_all.disable()
                     for key, label in (
                         ("type", "TYPE"), ("name", "ASSET"), ("relations", "RELATIONS"),
@@ -3043,6 +3034,9 @@ class DashboardUI:
         )
         self._update_record_pagination("evidence", page_index, page_count)
 
+        self._evidence_anchor_hosts = {}
+        self._evidence_visible_anchors = {str(record["id"]): record for record in page}
+        self._evidence_link_hosts = {}
         self.evidence_result_host.clear()
         with self.evidence_result_host:
             with ui.element("div").classes("evidence-anchor-row evidence-tree-header"):
@@ -3056,38 +3050,50 @@ class DashboardUI:
                 ui.label("SEEN").classes("evidence-tree-seen")
             for record in page:
                 anchor_id = str(record["id"])
-                expanded = anchor_id == self.expanded_evidence_anchor_id
-                selected = anchor_id == self.selected_evidence_anchor_id and not self.selected_evidence_id
-                tone = str(record["scope"]).lower()
-                classes = f"evidence-anchor-group tone-{tone}"
-                if expanded:
-                    classes += " expanded"
-                if selected:
-                    classes += " selected"
-                with ui.element("section").classes(classes):
-                    with ui.element("button").classes("evidence-anchor-row").props(
-                        f'type=button aria-label="{"Collapse" if expanded else "Expand"} evidence root {record["label"]}"'
-                    ).on("click", partial(self.toggle_evidence_anchor, anchor_id)):
-                        icon("expand_more" if expanded else "chevron_right", "evidence-tree-toggle")
-                        with ui.element("div").classes("evidence-tree-name"):
-                            ui.label(str(record["label"])).classes("evidence-anchor-name")
-                            rule_count = len(record["rule_ids"])
-                            ui.label(
-                                f"{record['kind']} / {record['scope']} / "
-                                f"{rule_count:02d} RULE{'S' if rule_count != 1 else ''}"
-                            ).classes("record-id")
-                        ui.label(f"{int(record['hostnames']):,}").classes("evidence-tree-metric")
-                        ui.label(f"{int(record['addresses']):,}").classes("evidence-tree-metric")
-                        ui.label(f"{int(record['services']):,}").classes("evidence-tree-metric")
-                        ui.label(f"{int(record['findings']):,}").classes("evidence-tree-metric")
-                        ui.label(f"{int(record['sources']):,}").classes("evidence-tree-metric")
-                        ui.label(str(record["updated"] or "—")).classes("evidence-tree-seen")
-                    if expanded:
-                        self._render_evidence_anchor_children(record)
+                host = ui.element("section")
+                self._evidence_anchor_hosts[anchor_id] = host
+                self._render_evidence_anchor(record, host)
             if not page:
                 ui.label("NO EVIDENCE ROOTS MATCH THE CURRENT SEARCH").classes("module-empty")
 
+    def _render_evidence_anchor(self, record, host) -> None:
+        anchor_id = str(record["id"])
+        expanded = anchor_id == self.expanded_evidence_anchor_id
+        selected = anchor_id == self.selected_evidence_anchor_id and not self.selected_evidence_id
+        classes = f"evidence-anchor-group tone-{str(record['scope']).lower()}"
+        host.classes(replace=classes + (" expanded" if expanded else "") + (" selected" if selected else ""))
+        host.clear()
+        with host:
+            with ui.element("button").classes("evidence-anchor-row").props(
+                f'type=button aria-label="{"Collapse" if expanded else "Expand"} evidence root {record["label"]}"'
+            ).on("click", partial(self.toggle_evidence_anchor, anchor_id)):
+                icon("expand_more" if expanded else "chevron_right", "evidence-tree-toggle")
+                with ui.element("div").classes("evidence-tree-name"):
+                    ui.label(str(record["label"])).classes("evidence-anchor-name")
+                    rule_count = len(record["rule_ids"])
+                    ui.label(
+                        f"{record['kind']} / {record['scope']} / "
+                        f"{rule_count:02d} RULE{'S' if rule_count != 1 else ''}"
+                    ).classes("record-id")
+                ui.label(f"{int(record['hostnames']):,}").classes("evidence-tree-metric")
+                ui.label(f"{int(record['addresses']):,}").classes("evidence-tree-metric")
+                ui.label(f"{int(record['services']):,}").classes("evidence-tree-metric")
+                ui.label(f"{int(record['findings']):,}").classes("evidence-tree-metric")
+                ui.label(f"{int(record['sources']):,}").classes("evidence-tree-metric")
+                ui.label(str(record["updated"] or "—")).classes("evidence-tree-seen")
+            if expanded:
+                self._render_evidence_anchor_children(record)
+
+    def _refresh_evidence_branches(self, *anchor_ids: str | None) -> None:
+        hosts = getattr(self, "_evidence_anchor_hosts", {})
+        records = getattr(self, "_evidence_visible_anchors", {})
+        for anchor_id in dict.fromkeys(anchor_ids):
+            if anchor_id in hosts and anchor_id in records:
+                self._render_evidence_anchor(records[anchor_id], hosts[anchor_id])
+
     def toggle_evidence_anchor(self, anchor_id: str) -> None:
+        previous_expanded = self.expanded_evidence_anchor_id
+        previous_selected = self.selected_evidence_anchor_id
         if self.expanded_evidence_anchor_id == anchor_id:
             self.expanded_evidence_anchor_id = None
             self.expanded_evidence_bucket = None
@@ -3105,7 +3111,7 @@ class DashboardUI:
             self.evidence_bucket_page_index = 0
         self.selected_evidence_anchor_id = anchor_id
         self.selected_evidence_id = None
-        self.refresh_evidence_results()
+        self._refresh_evidence_branches(previous_expanded, previous_selected, anchor_id)
         self.update_workspace_breadcrumb()
         self.render_inspector()
 
@@ -3114,17 +3120,20 @@ class DashboardUI:
         self.expanded_evidence_bucket = None if self.expanded_evidence_bucket == category else category
         self.expanded_evidence_asset_id = None
         self.evidence_bucket_page_index = 0
-        self.refresh_evidence_results()
+        self._refresh_evidence_branches(anchor_id)
 
     def change_evidence_bucket_page(self, delta: int) -> None:
         self.evidence_bucket_page_index = max(0, self.evidence_bucket_page_index + delta)
         self.expanded_evidence_asset_id = None
-        self.refresh_evidence_results()
+        self._refresh_evidence_branches(self.expanded_evidence_anchor_id)
 
     def select_evidence_asset(self, asset_id: str) -> None:
         previous_id = self.selected_evidence_id
         self.selected_evidence_id = asset_id
         self._update_selected_row("evidence_assets", previous_id, asset_id)
+        anchor_host = getattr(self, "_evidence_anchor_hosts", {}).get(self.selected_evidence_anchor_id)
+        if anchor_host is not None:
+            anchor_host.classes(remove="selected")
         if self.inspector_collapsed:
             self.inspector_collapsed = False
             self.update_inspector_layout()
@@ -3132,15 +3141,22 @@ class DashboardUI:
         self.render_inspector()
 
     def toggle_evidence_asset_links(self, asset_id: str) -> None:
-        self.selected_evidence_id = asset_id
-        self.expanded_evidence_asset_id = (
-            None if self.expanded_evidence_asset_id == asset_id else asset_id
-        )
-        self.refresh_evidence_results()
-        self.update_workspace_breadcrumb()
-        self.render_inspector()
+        previous = self.expanded_evidence_asset_id
+        self.expanded_evidence_asset_id = None if previous == asset_id else asset_id
+        for current in dict.fromkeys((previous, asset_id)):
+            if current not in getattr(self, "_evidence_link_hosts", {}):
+                continue
+            host, button = self._evidence_link_hosts[current]
+            host.clear()
+            expanded = current == self.expanded_evidence_asset_id
+            button.props(f"icon={'expand_more' if expanded else 'chevron_right'}")
+            if expanded:
+                with host:
+                    self._render_evidence_asset_links(current)
+        self.select_evidence_asset(asset_id)
 
     def _render_evidence_anchor_children(self, record: dict[str, object]) -> None:
+        self._evidence_link_hosts = {}
         anchor_id = str(record["id"])
         if not int(record["assets"]):
             ui.label("NO ASSETS OBSERVED FOR THIS SCOPE ROOT").classes("evidence-tree-empty")
@@ -3213,8 +3229,11 @@ class DashboardUI:
                             ui.label(f"{summary.evidence_count:02d} EVIDENCE").classes("evidence-asset-stat")
                             ui.label(f"{summary.relationship_count:02d} LINKS").classes("evidence-asset-stat")
                             ui.label(f"{summary.finding_count:02d} FINDINGS").classes("evidence-asset-stat")
+                    link_host = ui.element("div")
+                    self._evidence_link_hosts[asset.id] = (link_host, expand_button)
                     if expanded:
-                        self._render_evidence_asset_links(asset.id)
+                        with link_host:
+                            self._render_evidence_asset_links(asset.id)
             if not assets:
                 ui.label("NO ASSETS IN THIS GROUP MATCH THE CURRENT SEARCH").classes(
                     "evidence-tree-empty"
@@ -3604,6 +3623,10 @@ class DashboardUI:
         self.command_preview_host = None
         self.command_target_count = None
         self.inspector.clear()
+        if self.inspector_collapsed and self.active_view in {"assets", "evidence"}:
+            with self.inspector:
+                self.render_empty_inspector(self.active_view.title(), "Details collapsed")
+            return
         if self.active_view == "findings":
             with self.inspector:
                 visible_sets = getattr(self, "_visible_record_sets", {})
@@ -3622,15 +3645,17 @@ class DashboardUI:
                 visible_sets = getattr(self, "_visible_record_sets", {})
                 records = (
                     visible_sets["assets"]
-                    if "assets" in visible_sets else self.filtered_asset_records()
+                    if "assets" in visible_sets else ()
                 )
                 if not records:
                     self.render_empty_inspector("Assets")
                     return
                 record = self._record(records, self.selected_asset_id or records[0]["id"])
+                store = self.active_evidence_store()
+                details = store.asset_related_details(record["id"]) if store else {}
                 related_fields = tuple(
                     (label, value if len(value) <= 2000 else value[:2000] + "...")
-                    for label, value in ((label, record.get(key) or "\u2014") for key, label in (
+                    for label, value in ((label, details.get(key) or "\u2014") for key, label in (
                         ("ips", "IP"), ("urls", "URL"), ("hosts", "HOSTS"),
                     ))
                 )
@@ -3798,16 +3823,6 @@ class DashboardUI:
                         placeholder=placeholder,
                         on_change=partial(self.set_additional_arguments, module.id),
                     ).props("dense outlined autogrow debounce=200").classes("config-control")
-
-                if module.adapter in {"sqlmap", "brutepyweb"}:
-                    with ui.element("div").classes("field"):
-                        ui.checkbox(
-                            "I confirm authorization for this stateful test",
-                            value=self.attack_confirmations.get(module.id, False),
-                            on_change=lambda event, module_id=module.id: self.attack_confirmations.__setitem__(
-                                module_id, bool(event.value)
-                            ),
-                        ).props("dense").classes("check-row")
 
                 with ui.element("div").classes("field"):
                     ui.label("COMMAND PREVIEW").classes("field-label")

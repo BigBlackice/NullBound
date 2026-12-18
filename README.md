@@ -68,6 +68,8 @@ Relations counts distinct directly linked assets. Related IPs, URLs, and hosts a
 
 Types show **Domain** for registered-domain names such as `example.com` or `example.co.uk`, and **Host** for subdomains such as `api.example.co.uk`. Assets and Evidence use the same naming, based on a bundled public-suffix snapshot with no runtime downloads.
 
+Assets loads one database page at a time and fetches related identifiers when you open details. Network summaries are saved in the project database and rebuilt when their source data changes. The first load after an upgrade or import may take longer. Evidence reuses root summaries during searches and updates expanded branches without rebuilding the list.
+
 Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
 
 Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.

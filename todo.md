@@ -224,6 +224,8 @@ The persistent shell should include:
   before a multi-URL FFUF batch. Persist removable Interesting labels, add
   checkbox filters for Enriched and Interesting, and select all matching assets
   across pages without rendering the entire result set.
+- [x] Disable incompatible Nmap/FFUF actions for mixed selections in both menus;
+  validate the entire selection again at handoff instead of skipping assets.
 - [x] Sort filtered assets by clicking any column header, toggling ascending and
   descending order before pagination, with a visible direction indicator. Keep
   Interesting assets first and sort each group independently.
@@ -253,6 +255,13 @@ The persistent shell should include:
 - [x] Keep large Subfinder result sets responsive: batch asset provenance reads,
   render Assets in bounded 50-row pages, and represent the run-log tail with one
   text surface instead of thousands of per-line UI components.
+- [x] Query Assets pages, filters, sorting, and matching IDs in SQLite; fetch related
+  identifiers only for the selected inspector. Preserve Interesting-first ordering
+  and selection across all matching pages.
+- [x] Persist rebuildable network/relation summaries with transactional revision
+  tracking; reuse Evidence root metrics during search and update only affected
+  hierarchy branches. Index bucket and finding/link-count queries, and retain an
+  offline synthetic benchmark in `scripts/benchmark_project_views.py`.
 - [x] Apply the same scale discipline across active surfaces: use set-based Evidence
   counts with lazy inspector detail; bound Findings, Evidence, Scope, and Runs to
   50 mounted rows; cache unchanged project adapters and run manifests; update row
@@ -359,8 +368,9 @@ These changes are deferred until profiling shows the current bounded, cached vie
 or atomic ingestion pipeline approaching their practical limits. Preserve current
 behavior and evidence guarantees while implementing them.
 
-- Move Assets, Findings, and Evidence to SQL-backed keyset pagination and add
-  SQLite FTS search. This has the highest payoff for projects with hundreds of
+- Extend Assets' SQL-backed offset pagination to keyset pagination, move Findings
+  paging into SQL, and add SQLite FTS search where profiling justifies it.
+  This has the highest payoff for projects with hundreds of
   thousands or millions of records, but requires schema migrations and careful
   handling of filters, stable ordering, multi-selection, and search semantics.
 - Evaluate a client-side virtualized data grid or a deliberately small custom
@@ -489,9 +499,9 @@ DOM analysis, CORS, clickjacking, and client-side OAuth abuse to a later release
   credential testing, IDOR/BOLA, privilege boundaries, cross-tenant access, and
   unsafe administrative API operations without exposing secrets in commands,
   logs, manifests, or evidence.
-- [x] Provide conservative built-in Attack profiles and require explicit
-  authorization confirmation for sqlmap and Brutepyweb even when scope enforcement
-  is advisory. Preserve command previews and the captured targets in run manifests.
+- [x] Provide conservative built-in Attack profiles with command previews and
+  captured targets in run manifests. Remove the per-launch authorization checkboxes
+  from sqlmap and Brutepyweb at the operator's request.
 - Add a common **safe**, **stateful**, or **intrusive** classification and a
   consistent preflight summary of request/concurrency limits, authentication
   context, and scope decisions before expanding the Attack profile catalog.

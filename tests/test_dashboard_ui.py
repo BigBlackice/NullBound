@@ -63,6 +63,37 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             self.assertTrue(any("managed by NullBound" in element.text for element in dashboard.command_preview_host.descendants() if isinstance(element, ui.label)))
             host.delete()
 
+    async def test_attack_inspectors_have_no_authorization_checkbox_and_still_validate_targets(self) -> None:
+        from nicegui import ui
+        from nicegui.client import Client
+        from nicegui.page import page
+
+        with TemporaryDirectory() as root, Client(page("/confirmation-removal")):
+            dashboard = DashboardUI(
+                settings_store=OperatorSettingsStore(Path(root) / "settings.json"),
+                project_workspace=ProjectWorkspace(ProjectStore(Path(root) / "projects"), restore_tabs=False),
+                execution_manager=ExecutionManager(store=RunStore(Path(root) / "runs")),
+            )
+            dashboard.inspector = ui.element("aside")
+            for module in dashboard.module_catalog.modules:
+                if module.adapter not in {"sqlmap", "brutepyweb"}:
+                    continue
+                with self.subTest(adapter=module.adapter):
+                    dashboard.selected_module_id = module.id
+                    dashboard.target_modes[module.id] = "direct"
+                    dashboard.direct_targets[module.id] = ""
+                    dashboard.render_inspector()
+                    self.assertFalse(any(
+                        isinstance(element, ui.checkbox) and "authorization" in element.text.casefold()
+                        for element in dashboard.inspector.descendants()
+                    ))
+                    with patch("app_gui.ui.notify") as notify, patch.object(
+                        dashboard.execution_manager, "start", new_callable=AsyncMock,
+                    ) as start:
+                        await dashboard.launch_selected_module()
+                        notify.assert_called_once_with("enter at least one target", type="negative")
+                        start.assert_not_awaited()
+
     async def test_workflow_notifications_survive_deleted_launch_slot(self) -> None:
         from nicegui import ui
         from nicegui.client import Client
@@ -363,7 +394,7 @@ class AssetWorkspaceLogicTests(TestCase):
                 list_runs=Mock(return_value=(SimpleNamespace(project_id=None),)),
             )
             store = Mock()
-            store.change_token.return_value = "unchanged"
+            store.view_token.return_value = (1, 2, 3, 4)
             store.navigation_counts.return_value = {"assets": 12, "findings": 2, "evidence": 20, "scope": 1}
             dashboard.active_evidence_store = lambda: store
             dashboard.nav_badges = {name: Mock() for name in ("assets", "findings", "evidence", "scope", "runs")}
@@ -569,7 +600,7 @@ class AssetWorkspaceLogicTests(TestCase):
 
         dashboard.active_view = "assets"
         dashboard.selected_asset_id = "AS-1"
-        dashboard.filtered_asset_records = lambda: ({"id": "AS-1", "name": "api.example.com"},)
+        dashboard._visible_asset_records = ({"id": "AS-1", "name": "api.example.com"},)
         self.assertEqual(dashboard.workspace_breadcrumb_text(), "/ ASSETS / API.EXAMPLE.COM")
 
         dashboard.active_view = "evidence"

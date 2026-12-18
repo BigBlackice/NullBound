@@ -103,6 +103,12 @@ class EvidenceStore:
                 tokens.append((stat.st_mtime_ns, stat.st_size))
         return tuple(tokens)
 
+    def view_token(self, *names: str) -> tuple[int, ...]:
+        """Revision counters change transactionally, including writes from other stores."""
+        with self.database.read() as connection:
+            versions = dict(connection.execute("SELECT name, version FROM view_revisions"))
+        return tuple(versions[name] for name in names)
+
     def sync_scope(self, document: ScopeDocument) -> int:
         """Mirror portable scope.json rules and re-evaluate indexed assets."""
         synced_at = utc_now()
@@ -443,13 +449,219 @@ class EvidenceStore:
             **{field: tuple(sorted(values)) for field, values in groups.get(asset_id, {}).items()},
         ) for asset_id, count in counts.items()}
 
+    def _ensure_asset_view(self) -> None:
+        """Keep rebuildable summaries across sessions; never modify recorded evidence."""
+        def versions(connection):
+            revisions = dict(connection.execute("SELECT name, version FROM view_revisions"))
+            expected = {
+                "network": _json(tuple(revisions[name] for name in ("network", "asset_identity", "evidence_records", "relationships"))),
+                "relations": _json((revisions["asset_identity"], revisions["relationships"])),
+            }
+            saved = dict(connection.execute("SELECT name, token FROM view_cache_versions"))
+            return {name: token for name, token in expected.items() if saved.get(name) != token}
+
+        while True:
+            # Calculate from a read snapshot so parsing does not block ingestion writers.
+            with self.database.read() as connection:
+                connection.execute("BEGIN")
+                pending = versions(connection)
+                if not pending:
+                    return
+                if "network" in pending:
+                    assets = tuple(self._asset(row) for row in connection.execute("SELECT * FROM assets"))
+                    network = self.list_asset_network_summaries(assets, connection=connection)
+                    provenance = self.list_asset_provenance(include_denied=True, connection=connection)
+                    def rows():
+                        for asset in assets:
+                            sources, runs = provenance.get(asset.id, ((), ()))
+                            summary = network.get(asset.id)
+                            if summary:
+                                sources = tuple(dict.fromkeys((*sources, *summary.sources)))
+                                runs = tuple(dict.fromkeys((*runs, *summary.run_ids)))
+                            source = ", ".join(value.upper() for value in sources) or "—"
+                            yield (asset.id, _json(summary.addresses if summary else ()),
+                                   ", ".join(summary.ports) if summary else "",
+                                   source, ", ".join(runs) or source)
+                    network_rows = tuple(rows())
+                if "relations" in pending:
+                    relation_rows = connection.execute("""SELECT asset_id, COUNT(*) FROM (
+                            SELECT r.source_id AS asset_id, r.target_id AS neighbor
+                            FROM relationships r JOIN assets a ON a.id = r.source_id
+                            JOIN assets b ON b.id = r.target_id
+                            WHERE r.source_type = 'asset' AND r.target_type = 'asset' AND r.source_id != r.target_id
+                            UNION
+                            SELECT r.target_id, r.source_id
+                            FROM relationships r JOIN assets a ON a.id = r.source_id
+                            JOIN assets b ON b.id = r.target_id
+                            WHERE r.source_type = 'asset' AND r.target_type = 'asset' AND r.source_id != r.target_id
+                        ) GROUP BY asset_id""").fetchall()
+            with self.database.transaction() as connection:
+                current = versions(connection)
+                if not current:
+                    return
+                if current != pending:
+                    continue
+                if "network" in pending:
+                    connection.execute("DELETE FROM asset_network_cache")
+                    connection.executemany("INSERT INTO asset_network_cache VALUES (?, ?, ?, ?, ?)", network_rows)
+                if "relations" in pending:
+                    connection.execute("DELETE FROM asset_relation_cache")
+                    connection.executemany("INSERT INTO asset_relation_cache VALUES (?, ?)", relation_rows)
+                connection.executemany(
+                    "INSERT OR REPLACE INTO view_cache_versions VALUES (?, ?)", pending.items()
+                )
+                return
+
+    def _asset_view_query(
+        self, *, query: str = "", scope: bool | None = False,
+        enriched: bool = False, interesting: bool = False,
+        sort_column: str | None = None, descending: bool = False,
+    ) -> tuple[str, list[object], str]:
+        columns = {"type", "name", "relations", "ports", "scope", "source"}
+        if sort_column is not None and sort_column not in columns:
+            raise ValueError(f"unsupported asset sort column: {sort_column}")
+        self._ensure_asset_view()
+        projection = """WITH display AS (
+            SELECT a.id, a.interesting AS _interesting, asset_kind_label(a.kind, a.normalized_key) AS type,
+                a.display_name AS name, a.kind AS target_kind, a.normalized_key AS normalized,
+                CAST(COALESCE(r.count, 0) AS TEXT) AS relations,
+                COALESCE(NULLIF(n.ports, ''), CAST(json_extract(a.metadata_json, '$.ports') AS TEXT), '—') AS ports,
+                CASE a.scope_disposition WHEN 'allowed' THEN 'ALLOWED'
+                    WHEN 'denied' THEN 'DENIED' ELSE 'REVIEW' END AS scope,
+                COALESCE(n.source, '—') AS source, COALESCE(a.matched_rule_id, '') AS scope_rule,
+                a.first_seen_at AS first_seen, a.last_seen_at AS last_seen,
+                COALESCE(CAST(json_extract(a.metadata_json, '$.technology') AS TEXT), '—') AS technology,
+                COALESCE(n.provenance, '—') AS provenance,
+                COALESCE(CAST(json_extract(a.metadata_json, '$.notes') AS TEXT), '') AS notes,
+                CASE a.interesting WHEN 1 THEN 'INTERESTING' ELSE '' END AS interesting
+            FROM assets a LEFT JOIN asset_network_cache n ON n.asset_id = a.id
+            LEFT JOIN asset_relation_cache r ON r.asset_id = a.id
+        ) SELECT * FROM display"""
+        conditions, values = [], []
+        if scope is not False:
+            conditions.append("scope = 'ALLOWED'" if scope is True else "scope != 'ALLOWED'")
+        if interesting:
+            conditions.append("interesting != ''")
+        if enriched:
+            conditions.append("relations != '0'")
+            for column in ("type", "name", "relations", "ports", "scope", "source"):
+                conditions.append(f"TRIM({column}) NOT IN ('', '—', '-', 'None', 'null', '[]', '{{}}')")
+        if needle := query.strip().casefold():
+            # instr preserves literal %, _ and Unicode casefold search semantics.
+            fields = ("id", "type", "name", "normalized", "relations", "ports", "scope",
+                      "source", "scope_rule", "first_seen", "last_seen", "technology", "provenance", "notes", "interesting")
+            text = " || ' ' || ".join(fields)
+            conditions.append(f"""(instr(casefold({text}), ?) > 0 OR EXISTS (
+                SELECT 1 FROM relationships link JOIN assets neighbor ON neighbor.id = CASE
+                    WHEN link.source_id = display.id THEN link.target_id ELSE link.source_id END
+                WHERE link.source_type = 'asset' AND link.target_type = 'asset'
+                    AND (link.source_id = display.id OR link.target_id = display.id)
+                    AND neighbor.id != display.id AND neighbor.kind IN ('domain', 'host', 'url', 'ipv4', 'ipv6')
+                    AND instr(casefold(neighbor.normalized_key), ?) > 0
+            ) OR EXISTS (SELECT 1 FROM asset_network_cache n, json_each(n.addresses_json) ip
+                WHERE n.asset_id = display.id AND ip.value != display.normalized
+                    AND instr(casefold(ip.value), ?) > 0))""")
+            values.extend((needle, needle, needle))
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        direction = "DESC" if descending else "ASC"
+        order = "_interesting DESC, "
+        if sort_column:
+            order += f"{sort_column} COLLATE NATURAL_ORDER {direction}, "
+        order += "last_seen DESC, id"
+        return projection + where, values, order
+
+    def asset_view_page(self, *, page_index: int = 0, page_size: int = 50, **filters):
+        sql, values, order = self._asset_view_query(**filters)
+        page_size = min(max(int(page_size), 1), 200)
+        with self.database.read() as connection:
+            connection.execute("BEGIN")
+            if not str(filters.get("query", "")).strip() and not filters.get("enriched"):
+                conditions = []
+                scope = filters.get("scope", False)
+                if scope is not False:
+                    conditions.append("scope_disposition = 'allowed'" if scope is True else "scope_disposition != 'allowed'")
+                if filters.get("interesting"):
+                    conditions.append("interesting = 1")
+                where = " WHERE " + " AND ".join(conditions) if conditions else ""
+                total = connection.execute("SELECT COUNT(*) FROM assets" + where).fetchone()[0]
+            else:
+                total = connection.execute(f"SELECT COUNT(*) FROM ({sql})", values).fetchone()[0]
+            page_count = max(1, (total + page_size - 1) // page_size)
+            page_index = min(max(int(page_index), 0), page_count - 1)
+            rows = connection.execute(sql + f" ORDER BY {order} LIMIT ? OFFSET ?",
+                                      (*values, page_size, page_index * page_size)).fetchall()
+        return tuple({key: row[key] for key in row.keys() if key != "_interesting"} for row in rows), total, page_index
+
+    def asset_view_ids(self, **filters) -> tuple[str, ...]:
+        sql, values, order = self._asset_view_query(**filters)
+        with self.database.read() as connection:
+            return tuple(row[0] for row in connection.execute(
+                f"SELECT id FROM ({sql} ORDER BY {order})", values
+            ))
+
+    def asset_view_selected_count(self, asset_ids: set[str], **filters) -> int:
+        if not asset_ids:
+            return 0
+        sql, values, _ = self._asset_view_query(**filters)
+        ids = tuple(asset_ids)
+        count = 0
+        with self.database.read() as connection:
+            for start in range(0, len(ids), 500):
+                batch = ids[start:start + 500]
+                placeholders = ','.join('?' for _ in batch)
+                count += connection.execute(
+                    f"SELECT COUNT(*) FROM ({sql}) WHERE id IN ({placeholders})", (*values, *batch)
+                ).fetchone()[0]
+        return count
+
+    def get_assets(self, asset_ids: tuple[str, ...]) -> tuple[AssetRecord, ...]:
+        ids = tuple(dict.fromkeys(asset_ids))
+        records = {}
+        with self.database.read() as connection:
+            for start in range(0, len(ids), 500):
+                batch = ids[start:start + 500]
+                placeholders = ','.join('?' for _ in batch)
+                for row in connection.execute(f"SELECT * FROM assets WHERE id IN ({placeholders})", batch):
+                    records[row['id']] = self._asset(row)
+        return tuple(records[asset_id] for asset_id in ids if asset_id in records)
+
+    def asset_view_position(self, asset_id: str, **filters) -> int | None:
+        sql, values, order = self._asset_view_query(**filters)
+        with self.database.read() as connection:
+            row = connection.execute(f"""SELECT position FROM (
+                SELECT id, ROW_NUMBER() OVER (ORDER BY {order}) - 1 AS position FROM ({sql})
+            ) WHERE id = ?""", (*values, asset_id)).fetchone()
+        return row[0] if row else None
+
+    def asset_related_details(self, asset_id: str) -> dict[str, str]:
+        self._ensure_asset_view()
+        with self.database.read() as connection:
+            connection.execute("BEGIN")
+            asset = connection.execute("SELECT normalized_key FROM assets WHERE id = ?", (asset_id,)).fetchone()
+            if asset is None:
+                raise KeyError(asset_id)
+            rows = connection.execute("""SELECT kind, normalized_key FROM assets WHERE id IN (
+                SELECT target_id FROM relationships WHERE source_type = 'asset' AND target_type = 'asset' AND source_id = ?
+                UNION SELECT source_id FROM relationships WHERE source_type = 'asset' AND target_type = 'asset' AND target_id = ?
+            ) AND id != ?""", (asset_id, asset_id, asset_id))
+            groups = {"ips": set(), "urls": set(), "hosts": set()}
+            fields = {"ipv4": "ips", "ipv6": "ips", "url": "urls", "domain": "hosts", "host": "hosts"}
+            for row in rows:
+                if field := fields.get(row["kind"]):
+                    groups[field].add(row["normalized_key"])
+            network = connection.execute("SELECT addresses_json FROM asset_network_cache WHERE asset_id = ?", (asset_id,)).fetchone()
+            if network:
+                groups["ips"].update(json.loads(network[0]))
+            groups["ips"].discard(asset[0])
+        return {key: ", ".join(sorted(values)) for key, values in groups.items()}
+
     def list_asset_network_summaries(
-        self, assets: tuple[AssetRecord, ...],
+        self, assets: tuple[AssetRecord, ...], *, connection: sqlite3.Connection | None = None,
     ) -> dict[str, AssetNetworkSummary]:
         """Project network facts in two bulk reads; callers cache until the DB changes."""
         if not assets:
             return {}
-        with self.database.read() as connection:
+        with (nullcontext(connection) if connection is not None else self.database.read()) as connection:
             relationships = connection.execute(
                 """SELECT r.source_id, r.target_id, r.relation, e.source, e.run_id
                    FROM relationships r
@@ -469,10 +681,11 @@ class EvidenceStore:
         self,
         *,
         include_denied: bool = False,
+        connection: sqlite3.Connection | None = None,
     ) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
         """Return source and run-ID summaries for all assets in one database read."""
         denied_filter = "" if include_denied else " AND a.scope_disposition != 'denied'"
-        with self.database.read() as connection:
+        with (nullcontext(connection) if connection is not None else self.database.read()) as connection:
             rows = connection.execute(
                 """SELECT e.asset_id, e.source, e.run_id
                    FROM evidence_records e
@@ -482,19 +695,15 @@ class EvidenceStore:
                 + " ORDER BY e.observed_at DESC, e.id"
             ).fetchall()
 
-        sources: dict[str, list[str]] = {}
-        run_ids: dict[str, list[str]] = {}
+        sources: dict[str, dict[str, None]] = {}
+        run_ids: dict[str, dict[str, None]] = {}
         for row in rows:
             asset_id = str(row["asset_id"])
             source = str(row["source"])
-            source_items = sources.setdefault(asset_id, [])
-            if source not in source_items:
-                source_items.append(source)
+            sources.setdefault(asset_id, {})[source] = None
             if row["run_id"]:
                 run_id = str(row["run_id"])
-                run_items = run_ids.setdefault(asset_id, [])
-                if run_id not in run_items:
-                    run_items.append(run_id)
+                run_ids.setdefault(asset_id, {})[run_id] = None
         return {
             asset_id: (tuple(source_items), tuple(run_ids.get(asset_id, ())))
             for asset_id, source_items in sources.items()
@@ -591,6 +800,41 @@ class EvidenceStore:
         return "other"
 
     def list_evidence_anchors(self, query: str = "") -> tuple[EvidenceAnchorSummary, ...]:
+        token = self.view_token("assets", "asset_scope", "evidence_records", "findings", "scope_rules")
+        cached = getattr(self, "_anchor_cache", None)
+        if cached is None or cached[0] != token:
+            self._anchor_cache = (token, self._load_evidence_anchors())
+        anchors = self._anchor_cache[1]
+        if not (needle := query.strip().casefold()):
+            return anchors
+        cached_search = getattr(self, "_anchor_search_cache", None)
+        if cached_search and cached_search[0] == (token, needle):
+            return cached_search[1]
+        like = f"%{query.strip()}%"
+        type_clause = "asset_kind_label(a.kind, a.normalized_key) LIKE ?" if (
+            needle in "domain" or needle in "host"
+        ) else "(a.kind NOT IN ('domain', 'host') AND a.kind LIKE ?)"
+        with self.database.read() as connection:
+            # Separate scans avoid join fan-out and the bucket index's random lookups.
+            matching = {row[0] for row in connection.execute(f"""SELECT a.matched_rule_id
+                FROM assets a NOT INDEXED WHERE a.scope_disposition != 'denied' AND (
+                    a.display_name LIKE ? OR a.normalized_key LIKE ? OR {type_clause})
+                UNION SELECT a.matched_rule_id FROM assets a
+                WHERE a.scope_disposition != 'denied' AND a.id IN (
+                    SELECT e.asset_id FROM evidence_records e
+                    WHERE e.raw_value LIKE ? OR e.source LIKE ?)
+                """, (like, like, like, like, like))}
+        rules = {str(rule["id"]): str(rule["original_target"]) for rule in self.list_scope_rules()}
+        result = tuple(anchor for anchor in anchors if (
+            needle in " ".join((anchor.label, anchor.kind, *anchor.rule_ids,
+                                 *(rules.get(rule, "") for rule in anchor.rule_ids))).casefold()
+            or any(rule in matching for rule in anchor.rule_ids)
+            or (anchor.id == "EA-UNMATCHED" and None in matching)
+        ))
+        self._anchor_search_cache = ((token, needle), result)
+        return result
+
+    def _load_evidence_anchors(self) -> tuple[EvidenceAnchorSummary, ...]:
         """Return compact scope-root summaries without materializing asset rows."""
         groups, rule_to_anchor = self._evidence_anchor_groups()
         unmatched_id = "EA-UNMATCHED"
@@ -616,23 +860,6 @@ class EvidenceStore:
                    WHERE a.scope_disposition != 'denied'
                    GROUP BY a.matched_rule_id"""
             ).fetchall()
-            matching_rule_ids: set[str | None] | None = None
-            needle = query.strip()
-            if needle:
-                like = f"%{needle}%"
-                matching_rows = connection.execute(
-                    """SELECT DISTINCT a.matched_rule_id
-                       FROM assets a LEFT JOIN evidence_records e ON e.asset_id = a.id
-                       WHERE a.scope_disposition != 'denied' AND (
-                           a.display_name LIKE ? OR a.normalized_key LIKE ? OR asset_kind_label(a.kind, a.normalized_key) LIKE ?
-                           OR e.raw_value LIKE ? OR e.source LIKE ?
-                       )""",
-                    (like, like, like, like, like),
-                ).fetchall()
-                matching_rule_ids = {
-                    str(row["matched_rule_id"]) if row["matched_rule_id"] is not None else None
-                    for row in matching_rows
-                }
 
         def anchor_for(rule_id: object) -> str:
             return rule_to_anchor.get(str(rule_id), unmatched_id) if rule_id else unmatched_id
@@ -663,22 +890,10 @@ class EvidenceStore:
                 "rules": [],
             }
 
-        query_folded = query.strip().casefold()
         summaries: list[EvidenceAnchorSummary] = []
         for anchor_id, group in groups.items():
             rules = tuple(sorted(group["rules"], key=lambda rule: str(rule["id"])))
             rule_ids = tuple(str(rule["id"]) for rule in rules)
-            if query_folded:
-                anchor_matches = query_folded in " ".join((
-                    str(group["label"]), str(group["kind"]), *rule_ids,
-                    *(str(rule["original_target"]) for rule in rules),
-                )).casefold()
-                asset_matches = matching_rule_ids is not None and (
-                    (None in matching_rule_ids and anchor_id == unmatched_id)
-                    or any(rule_id in matching_rule_ids for rule_id in rule_ids)
-                )
-                if not anchor_matches and not asset_matches:
-                    continue
             metrics = counts.get(anchor_id, {})
             scope_status = "UNMATCHED"
             if rules:
@@ -851,19 +1066,24 @@ class EvidenceStore:
             rows = connection.execute(
                 f"""SELECT a.*,
                        (SELECT COUNT(*) FROM evidence_records e WHERE e.asset_id = a.id) AS evidence_count,
-                       (SELECT COUNT(*) FROM relationships r
-                        WHERE (r.source_type = 'asset' AND r.source_id = a.id
-                               AND r.target_type = 'asset')
-                           OR (r.target_type = 'asset' AND r.target_id = a.id
-                               AND r.source_type = 'asset')) AS relationship_count,
+                       ((SELECT COUNT(*) FROM relationships r
+                         WHERE r.source_type = 'asset' AND r.source_id = a.id AND r.target_type = 'asset')
+                        + (SELECT COUNT(*) FROM relationships r
+                           WHERE r.target_type = 'asset' AND r.target_id = a.id
+                             AND r.source_type = 'asset' AND r.source_id != a.id)) AS relationship_count,
                        (SELECT COUNT(*) FROM findings f WHERE f.asset_id = a.id) AS finding_count
-                    FROM assets a WHERE {where}
-                    ORDER BY CASE a.kind
+                    FROM (SELECT a.* FROM assets a WHERE {where}
+                        ORDER BY CASE a.kind
                         WHEN 'domain' THEN 0 WHEN 'host' THEN 1 WHEN 'ipv4' THEN 2
                         WHEN 'ipv6' THEN 3 WHEN 'cidr' THEN 4 WHEN 'service' THEN 5
                         WHEN 'url' THEN 6 ELSE 7 END,
                         a.display_name COLLATE NOCASE, a.id
-                    LIMIT ? OFFSET ?""",
+                        LIMIT ? OFFSET ?) a
+                    ORDER BY CASE a.kind
+                        WHEN 'domain' THEN 0 WHEN 'host' THEN 1 WHEN 'ipv4' THEN 2
+                        WHEN 'ipv6' THEN 3 WHEN 'cidr' THEN 4 WHEN 'service' THEN 5
+                        WHEN 'url' THEN 6 ELSE 7 END,
+                        a.display_name COLLATE NOCASE, a.id""",
                 (*values, limit, offset),
             ).fetchall()
         return tuple(EvidenceAssetSummary(
