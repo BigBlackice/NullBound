@@ -531,6 +531,98 @@ class AdapterTests(unittest.TestCase):
 
 
 class ExecutionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shutdown_cancels_active_and_queued_runs_and_keeps_partial_evidence(self):
+        run = await self.manager.start(request_for(
+            "from pathlib import Path; import time; "
+            "Path('artifacts/partial.txt').write_text('partial'); "
+            "print('ready', flush=True); time.sleep(60)"
+        ))
+        async with asyncio.timeout(5):
+            while not (run.run_path / "artifacts/partial.txt").exists():
+                await asyncio.sleep(.01)
+        process = self.manager._processes[run.id]
+        queued = await self.manager.start(request_for("raise RuntimeError('queued run executed')"))
+        await self.manager.shutdown()
+        for item in (run, queued):
+            finished = self.manager.get(item.id)
+            self.assertEqual(finished.state, RunState.CANCELLED)
+            self.assertEqual(self.store.load(item.run_path).state, RunState.CANCELLED)
+            self.assertTrue(self.manager._tasks[item.id].done())
+        self.assertIsNotNone(process.returncode)
+        self.assertEqual((run.run_path / "artifacts/partial.txt").read_text(), "partial")
+        self.assertIn("ready", (run.run_path / "console.log").read_text())
+        self.assertFalse(self.manager._processes)
+        await self.manager.shutdown()
+        with self.assertRaisesRegex(ExecutionError, "shutting down"):
+            await self.manager.start(request_for("print('late')"))
+
+    async def test_cancelling_a_waiter_keeps_the_managed_run_alive(self):
+        run = await self.manager.start(request_for("import time; time.sleep(60)"))
+        async with asyncio.timeout(5):
+            while run.id not in self.manager._processes:
+                await asyncio.sleep(.01)
+        process = self.manager._processes[run.id]
+        waiter = asyncio.create_task(self.manager.wait(run.id))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await waiter
+        self.assertFalse(self.manager._tasks[run.id].cancelled())
+        self.assertIsNone(process.returncode)
+        await self.manager.shutdown()
+        self.assertIsNotNone(process.returncode)
+
+    async def test_cancelled_execution_task_stops_its_child_process(self):
+        run = await self.manager.start(request_for("import time; time.sleep(60)"))
+        async with asyncio.timeout(5):
+            while run.id not in self.manager._processes:
+                await asyncio.sleep(.01)
+        process = self.manager._processes[run.id]
+        try:
+            self.manager._tasks[run.id].cancel()
+            finished = await self.manager.wait(run.id)
+            self.assertEqual(finished.state, RunState.CANCELLED)
+            self.assertIsNotNone(process.returncode)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+
+    async def test_shutdown_waits_for_indexing_without_changing_completed_state(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def index(_manifest):
+            entered.set()
+            await release.wait()
+        with patch.object(self.manager, "_post_process", side_effect=index):
+            run = await self.manager.start(request_for("print('complete')"))
+            await asyncio.wait_for(entered.wait(), 3)
+            shutdown = asyncio.create_task(self.manager.shutdown())
+            try:
+                await asyncio.sleep(0)
+                self.assertFalse(shutdown.done())
+                self.assertEqual(self.manager.get(run.id).state, RunState.COMPLETED)
+            finally:
+                release.set()
+                await shutdown
+        self.assertEqual(self.store.load(run.run_path).state, RunState.COMPLETED)
+
+    async def test_shutdown_during_identification_does_not_queue_a_new_run(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def identify(*_args):
+            entered.set()
+            await release.wait()
+            return "fixture"
+        adapter = self.manager.adapters.get("python-test")
+        with patch.object(adapter, "identify", side_effect=identify):
+            start = asyncio.create_task(self.manager.start(request_for("print('late')")))
+            await asyncio.wait_for(entered.wait(), 3)
+            await self.manager.shutdown()
+            release.set()
+            with self.assertRaisesRegex(ExecutionError, "shutting down"):
+                await start
+        self.assertEqual(self.store.list_unattached(), ())
+        self.assertFalse(self.manager._tasks)
+
     async def test_concurrency_changes_wake_waiters_and_do_not_stop_active_slots(self) -> None:
         manager = self.manager
         entered = [asyncio.Event() for _ in range(3)]

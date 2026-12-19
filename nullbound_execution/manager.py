@@ -63,6 +63,7 @@ class ExecutionManager:
         self._listeners: dict[str, list[RunListener]] = defaultdict(list)
         self._global_listeners: list[RunListener] = []
         self._cancel_requested: set[str] = set()
+        self._shutting_down = False
         self.post_run_processor = post_run_processor
         self.progress_interval_seconds = progress_interval_seconds
 
@@ -91,11 +92,15 @@ class ExecutionManager:
                 self._capacity_changed.notify_all()
 
     async def start(self, request: RunRequest, project_path: Path | None = None) -> RunManifest:
+        if self._shutting_down:
+            raise ExecutionError("NullBound is shutting down")
         request = prepare_request(request)
         adapter = self.adapters.get(request.module.adapter)
         adapter.validate_proxy(request)
         executable = adapter.resolve_executable(request)
         version = await adapter.identify(request, executable)
+        if self._shutting_down:
+            raise ExecutionError("NullBound is shutting down")
         if adapter.version_required and not version:
             raise ExecutionError(
                 f"{request.module.bin} did not identify as the expected tool; "
@@ -151,6 +156,16 @@ class ExecutionManager:
                 )
                 await self._post_process(terminal)
         return True
+
+    async def shutdown(self) -> None:
+        """Stop active/queued runs and finish artifact indexing before the loop closes."""
+        self._shutting_down = True
+        run_ids = tuple(
+            run_id for run_id, task in self._tasks.items()
+            if not task.done() or not self._runs[run_id].state.terminal
+        )
+        await asyncio.gather(*(self.cancel(run_id) for run_id in run_ids))
+        await asyncio.gather(*(self.wait(run_id) for run_id in run_ids))
 
     def get(self, run_id: str) -> RunManifest:
         return self._runs[run_id]
@@ -229,9 +244,10 @@ class ExecutionManager:
         task = self._tasks.get(run_id)
         if task is not None:
             try:
-                await task
+                await asyncio.shield(task)
             except asyncio.CancelledError:
-                pass
+                if not task.cancelled():
+                    raise
         return self._runs[run_id]
 
     async def _execute(self, manifest: RunManifest) -> None:
@@ -338,6 +354,9 @@ class ExecutionManager:
                     if companion_lock is not None and companion_lock.locked():
                         companion_lock.release()
         except asyncio.CancelledError:
+            process = self._processes.get(run_id)
+            if process is not None:
+                await self._stop_process(process)
             terminal = self._transition(
                 manifest, RunState.CANCELLED, finished_at=utc_now(),
                 artifacts=await asyncio.to_thread(

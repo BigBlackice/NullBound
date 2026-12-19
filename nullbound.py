@@ -18,7 +18,13 @@ def launch() -> None:
             raise RuntimeError(f"The project virtual environment is invalid: {environment}")
         command = [str(python), str(Path(__file__).resolve()), *sys.argv[1:]]
         if os.name == "nt":
-            raise SystemExit(subprocess.call(command))
+            with subprocess.Popen(command) as process:
+                try:
+                    returncode = process.wait()
+                except KeyboardInterrupt:
+                    # The console interrupt also reaches the child; let cleanup finish.
+                    returncode = process.wait()
+            raise SystemExit(returncode)
         os.execv(command[0], command)
     run()
 
@@ -54,6 +60,7 @@ def run(argv: list[str] | None = None) -> None:
         max_concurrent=settings_store.settings.max_concurrent_runs,
         preserve_incomplete_artifacts=settings_store.settings.preserve_incomplete_artifacts,
     )
+    app.on_shutdown(execution_manager.shutdown)
     execution_manager.recover_incomplete()
     project_workspace = ProjectWorkspace(
         ProjectStore(), restore_tabs=settings_store.settings.restore_project_tabs,
@@ -102,4 +109,7 @@ def run(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    launch()
+    try:
+        launch()
+    except KeyboardInterrupt:
+        pass

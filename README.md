@@ -54,6 +54,8 @@ Stack: NiceGUI, SQLite/WAL, asyncio, requests/SOCKS, BeautifulSoup, tldextract.
 | `app_tool_setup.py`, `scripts/` | Setup, DNS helper, benchmark |
 | `tests/` | unittest regressions |
 
+Ctrl+C stops queued/active runs and finishes artifact processing before exit.
+
 ## Storage
 
 Defaults: `~/.nullbound/projects/`, `~/.nullbound/settings.json`, `~/.nullbound/workspace.json`.

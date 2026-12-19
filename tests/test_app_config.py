@@ -33,14 +33,31 @@ class AppConfigTests(unittest.TestCase):
             patch("sys.executable", str(Path(__file__).parent / "python")),
             patch("sys.argv", ["nullbound.py", "--native", "--host", "0.0.0.0", "--port", "9090"]),
             patch("nullbound.os.execv", side_effect=SystemExit) as execute,
-            patch("nullbound.subprocess.call", return_value=7) as call,
+            patch("nullbound.subprocess.Popen") as popen,
         ):
+            popen.return_value.__enter__.return_value.wait.return_value = 7
             with self.assertRaises(SystemExit):
                 launch()
 
-        command = call.call_args.args[0] if sys.platform == "win32" else execute.call_args.args[1]
+        command = popen.call_args.args[0] if sys.platform == "win32" else execute.call_args.args[1]
         self.assertIn(".venv", command[0])
         self.assertEqual(command[2:], ["--native", "--host", "0.0.0.0", "--port", "9090"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows venv launcher")
+    def test_launcher_waits_for_child_cleanup_after_ctrl_c(self) -> None:
+        with (
+            patch("nullbound.Path.is_file", return_value=True),
+            patch("sys.prefix", str(Path(__file__).parent)),
+            patch("sys.executable", str(Path(__file__).parent / "python")),
+            patch("nullbound.subprocess.Popen") as popen,
+        ):
+            process = popen.return_value.__enter__.return_value
+            process.wait.side_effect = [KeyboardInterrupt(), 0]
+            with self.assertRaises(SystemExit) as stopped:
+                launch()
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(process.wait.call_count, 2)
+        process.kill.assert_not_called()
 
     def test_launcher_uses_current_python_when_no_project_environment_exists(self) -> None:
         with (
@@ -61,12 +78,13 @@ class AppConfigTests(unittest.TestCase):
 
     def test_native_flag_opens_a_window_on_the_requested_port(self) -> None:
         with (
-            patch("nullbound_execution.ExecutionManager"),
+            patch("nullbound_execution.ExecutionManager") as manager,
             patch("settings.app_settings.OperatorSettingsStore"),
             patch("nullbound_projects.ProjectStore"),
             patch("nullbound_projects.ProjectWorkspace"),
             patch("app_tool_setup.check_startup_tools") as tool_check,
             patch.object(app, "on_startup") as on_startup,
+            patch.object(app, "on_shutdown") as on_shutdown,
             patch.dict(app.native.settings, clear=True),
             patch.dict(app.native.window_args, clear=True),
             patch.object(ui, "run") as ui_run,
@@ -74,6 +92,7 @@ class AppConfigTests(unittest.TestCase):
         ):
             run(["--native", "--port", "9090"])
             tool_check.assert_called_once_with()
+            on_shutdown.assert_called_once_with(manager.return_value.shutdown)
             native_options = ui_run.call_args.kwargs
             on_startup.assert_not_called()
             run(["--host", "::", "--port", "9091"])
@@ -120,6 +139,7 @@ class AppConfigTests(unittest.TestCase):
                     patch("builtins.input", return_value="y"),
                     patch("builtins.print") as output,
                     patch.object(app, "on_startup") as on_startup,
+                    patch.object(app, "on_shutdown"),
                     patch.object(ui, "run") as ui_run,
                     patch("sys.argv", ["nullbound.py", "--host", "0.0.0.0", "--port", "9092"]),
                 ):
