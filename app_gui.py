@@ -2766,6 +2766,12 @@ class DashboardUI:
             self.inspector_collapsed = False
             self.update_inspector_layout()
             self.navigate("assets")
+            row = self._row_elements.get("assets", {}).get(asset_id)
+            if row is not None:
+                ui.run_javascript(
+                    f"requestAnimationFrame(() => getHtmlElement({row.id})?.scrollIntoView("
+                    "{block: 'start', inline: 'nearest', behavior: 'instant'}));"
+                )
 
     def select_asset_record(self, asset_id: str) -> None:
         previous_id = self.selected_asset_id

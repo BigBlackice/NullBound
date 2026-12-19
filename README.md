@@ -1,10 +1,10 @@
 # NULL//BOUND
 
-NullBound is a local workspace for running web security tools and organizing their output into assets, findings, and evidence.
+Local-first GUI for web security tools, assets, findings and evidence. Linux/Kali-first.
 
-## Quick start
+## Run
 
-Requires Python 3.11 or newer. Use the same setup commands on all platforms.
+Python 3.11+; tested on 3.11.
 
 ```bash
 git clone https://github.com/BigBlackice/NullBound.git
@@ -13,81 +13,70 @@ python3 -m pip install -r requirements.txt
 python3 ./nullbound.py
 ```
 
-The launcher automatically uses the project's `.venv` when present. Otherwise,
-it uses your current Python environment. Install requirements into that
-environment manually. Missing dependencies cause an error.
+Open the printed URL (default `http://127.0.0.1:8080`). Venv optional: the launcher reuses `.venv` if present, otherwise current Python. Install requirements into that environment; the launcher doesn't create venvs or install dependencies.
 
-Open the URL printed in your terminal.
-
-For a desktop window, install [pywebview](https://pywebview.flowrl.com/guide/installation.html) in the same environment and launch with `python3 ./nullbound.py --native`.
-
-## Launch options
-
-- `--host ADDRESS`: bind address; defaults to `127.0.0.1`. Use `0.0.0.0` to listen on all IPv4 interfaces.
-- `--port PORT`: listening port; defaults to `8080` (valid range: 1–65535).
-- `--native`: open a desktop window instead of browser mode; requires pywebview.
-- `-h`, `--help`: show command-line help and exit.
-
-Options can be combined:
-
-```bash
-python3 ./nullbound.py --host 0.0.0.0 --port 8081
-```
-
-Non-localhost access exposes an unauthenticated interface with filesystem access and tool execution. Use only on a trusted network.
-Startup prints the listening address separately from the browser URL. With `--host 0.0.0.0`, the browser URL uses localhost; connect from another computer using the server's LAN IP instead.
+Options: `--host ADDRESS`, `--port PORT`, `--native` (pywebview), `--help`. For LAN access, bind `0.0.0.0` and connect using the server's IP.
 
 ## Tools
 
-Brutepyweb is bundled. External tools are Subfinder, dnsx, Nmap, ProjectDiscovery httpx (`httpx-toolkit` on Kali), gau, ffuf, tlsx, Nuclei, and sqlmap. See [Third-party tools](THIRD_PARTY.md) for upstream sources.
+Brutepyweb is bundled. External: Subfinder, dnsx, Nmap, ProjectDiscovery httpx (`httpx-toolkit` on Kali), gau, ffuf, tlsx, Nuclei and sqlmap. Startup offers optional installation; missing tools don't block the GUI.
 
-At launch, NullBound checks tools and offers a terminal `[y/N]` install prompt. Linux setup tries apt/dnf/pacman packages first, then upstream Go/Git installs in `.nullbound-tools`; Windows uses `scripts/setup-tools.ps1`. Package installs may require sudo or administrator approval. Declining, installation failures, or non-interactive launches do not prevent startup. Existing tools on `PATH` take priority over local fallbacks.
+Mullvad/dnsx: [host-side DNS helper](scripts/dnsx-mullvad-dns.ps1), including usage and restore behavior.
 
-If Mullvad blocks dnsx's public resolvers, run [dnsx-mullvad-dns.ps1](scripts/dnsx-mullvad-dns.ps1) on the host running Mullvad. Enable it before using dnsx in the VM, then restore afterward:
+## Use
 
-```powershell
-.\scripts\dnsx-mullvad-dns.ps1 Enable
-.\scripts\dnsx-mullvad-dns.ps1 Restore
+- **Launchpad:** targets, profile, Additional Arguments, command preview, Launch. **Runs/console:** output, cancellation and artifacts.
+- **Projects:** optional for single tools; required for Discovery/Enumeration. Unattached runs expire on application exit; create a project to attach completed runs.
+- **Scope:** exact targets, wildcards, regex and saved target sets. Advisory unless enforcement is enabled.
+- **Discovery:** Subfinder -> dnsx -> httpx. **Enumeration:** HTTP/TLS, archive/deep or recursive directory discovery. Fixed stage order; editable profiles.
+- **Assets:** sort (Interesting first), filter, select across pages and hand off compatible selections to Nmap/FFUF. Enriched requires relations and populated visible columns.
+- **Evidence:** scope roots, observations, related assets and IP/port provenance. Links open Assets and scroll to the selected row.
+- **Findings:** severity and lifecycle: candidate, validated, false positive, accepted risk.
+- **Settings:** executables/profiles, proxy, wordlists, concurrency, retention and themes. Rails collapse; the right rail resizes by dragging.
+
+Themes: Modern, Silverhand, Classic Cyberpunk, Retro Cyberpunk (CRT), Stinky Bright (light).
+
+Offline suffix list: `example.co.uk` is Domain; `api.example.co.uk` is Host.
+
+## Code
+
+Stack: NiceGUI, SQLite/WAL, asyncio, requests/SOCKS, BeautifulSoup, tldextract.
+
+| Location | Responsibility |
+|---|---|
+| `nullbound.py`, `app_config.py` | Startup, CLI options |
+| `app_gui.py`, `styles.css` | GUI, layout, themes |
+| `settings/`, `recon_modules/definitions.json` | Settings, tools, profiles |
+| `nullbound_projects/`, `nullbound_scope/` | Projects, tabs, targets, scope |
+| `nullbound_execution/` | Adapters, queues, processes, proxies, logs/manifests |
+| `nullbound_modules/` | Discovery/enumeration chains, asset handoffs |
+| `nullbound_evidence/` | Parsing, normalization, correlation, findings, migrations, caches |
+| `app_tool_setup.py`, `scripts/` | Setup, DNS helper, benchmark |
+| `tests/` | unittest regressions |
+
+## Storage
+
+Defaults: `~/.nullbound/projects/`, `~/.nullbound/settings.json`, `~/.nullbound/workspace.json`.
+
+```text
+project/
+  project.json, scope.json, project.db
+  wordlists/web-content/, wordlists/passwords/
+  runs/<run-id>/
+    run.json, console.log, stdout.log, stderr.log, artifacts/
 ```
 
-The helper uses the [official Mullvad CLI](https://mullvad.net/en/help/how-use-mullvad-cli) and the eight [dnsx 1.3.1 default resolvers](https://github.com/projectdiscovery/dnsx/blob/v1.3.1/libs/dnsx/dnsx.go) from Cloudflare, Google, Quad9, and OpenDNS. It replaces the host's custom DNS list and overrides Mullvad content blockers while enabled. Restore selects Mullvad default DNS with ad blocking, as the original helper did. NullBound never runs it automatically.
+Manifests record commands, targets, versions, state and artifact hashes. Assets use SQL pages, cached summaries and lazy details. Closing tabs preserves data. Stop NullBound and copy the whole project folder to back up. One process per project.
 
-## Using NullBound
+No web authentication; use trusted networks. Logs/evidence may contain plaintext credentials. Proxy support varies by tool.
 
-- Choose a tool in **Launchpad**, enter a target, and review the command before running it. Follow the live output and find logs and artifacts in **Runs**.
-- Open a project to save runs, scope, assets, findings, and evidence. Runs without a project are temporary.
-- Use **Web Discovery** to populate project assets and **Web Enumeration** to inspect assets under a selected scope rule.
-- Add exact targets, wildcards, or regex rules in **Scope**. Scope is advisory by default. Enable enforcement to block explicitly denied targets.
-- Configure proxies, wordlist folders, and the color palette in **Settings**.
+## Checks
 
-In **Assets**, use **Actions** or right-click a row to send targets to Nmap or FFUF, or mark them **Interesting** for follow-up. Nmap accepts network targets; URL assets use their hostname. FFUF accepts HTTP/S URL assets and asks you to review multiple URLs before creating one run per URL. Review the profile and arguments in Launchpad first.
+```bash
+python3 -m unittest discover -s tests -q
+python3 scripts/benchmark_project_views.py --assets 20000
+```
 
-The funnel button filters for **Enriched** (at least one relation, populated ports, and the other table values) and **Interesting** assets. Both filters work alongside search and scope. The table's header checkbox selects all matching assets across pages. Interesting labels are saved in the project; removing the label does not remove evidence.
+Tests run locally; no GitHub Actions.
 
-Relations counts distinct directly linked assets. Related IPs, URLs, and hosts are kept in the inspector. IP details and Ports use recorded DNS links and successful probe/scan results, with ports shown as `443/tcp` or `53/udp`. Nmap ports populate the scanned IP and explicitly supplied hostname; they are not assigned to other domains sharing that IP.
-
-Types show **Domain** for registered-domain names such as `example.com` or `example.co.uk`, and **Host** for subdomains such as `api.example.co.uk`. Assets and Evidence use the same naming, based on a bundled public-suffix snapshot with no runtime downloads.
-
-Assets loads one database page at a time and fetches related identifiers when you open details. Network summaries are saved in the project database and rebuilt when their source data changes. The first load after an upgrade or import may take longer. Evidence reuses root summaries during searches and updates expanded branches without rebuilding the list.
-
-Drag the left edge of the right-hand panel to resize it in any workspace. Single-tool launchers accept quoted **Additional arguments**, appended after generated options; targets, output files, and proxy routing remain managed by NullBound. Double-click the edge to reset its width.
-
-Settings also controls concurrent runs, startup tab restoration and navigation counts. Partial tool artifacts are kept by default; disabling retention discards them from new failed or cancelled runs, but keeps logs and run metadata.
-
-Projects are stored under `~/.nullbound/projects/` by default. To back up a project, close NullBound and copy the whole project directory. Credential findings can contain plaintext passwords in saved logs and evidence. Keep the app on localhost or a trusted network because it has no authentication.
-
-Appearance offers Modern, Silverhand, Classic Cyberpunk, Retro Cyberpunk with CRT scanlines, and the light Stinky Bright theme.
-
-## Retention and cleanup
-
-Runs without a project last until you exit NullBound. Closing the browser tab keeps them; restarting the app does not restore them.
-
-To save them, create a project before exiting. Finish or cancel active runs first, then choose **ADD TO PROJECT** to move all session runs into it, **DELETE PERMANENTLY** to discard them, or **CANCEL** to leave them as they are. Opening an existing project does not attach them.
-
-Closing a project tab leaves its data on disk. Projects have no automatic cleanup. The partial-artifact retention setting described above never removes completed results, logs, or run metadata.
-
-To delete a project, close NullBound, back up what you need, and delete the whole project folder. Deleting individual database files or artifacts can break evidence links. Crashes can leave `nullbound-runs-*` folders in your system's temporary directory; check for output you want to keep, then remove them after stopping all NullBound processes.
-
-## License and roadmap
-
-[MIT License](LICENSE) · [Roadmap](todo.md)
+[Roadmap](todo.md) | [Tool licenses](THIRD_PARTY.md) | [MIT](LICENSE)

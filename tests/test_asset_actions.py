@@ -518,7 +518,11 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             assets = [self.asset(f"https://host{index}.example.com/", connection=connection) for index in range(ASSET_PAGE_SIZE + 5)]
         target = assets[-1]
         self.dashboard.asset_sort_column = "name"
-        with self.client, patch.object(self.dashboard, "_show_artifact_preview", side_effect=AssertionError("unexpected artifact preview")):
+        with (
+            self.client,
+            patch.object(self.dashboard, "_show_artifact_preview", side_effect=AssertionError("unexpected artifact preview")),
+            patch("app_gui.ui.run_javascript") as scroll,
+        ):
             for class_name in ("evidence-identifier", "evidence-artifact"):
                 with self.subTest(link=class_name):
                     self.dashboard.asset_filters = {"interesting": True, "enriched": True}
@@ -539,8 +543,10 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.navigate("evidence")
             self.dashboard.select_evidence_asset(target.id)
             self.assertEqual(self.dashboard.active_view, "evidence")
+            scroll.reset_mock()
             with patch("app_gui.ui.notify") as notify:
                 self.dashboard.open_asset("missing-asset")
+            scroll.assert_not_called()
             notify.assert_called_once()
             self.assertEqual(self.dashboard.active_view, "evidence")
 
@@ -572,7 +578,15 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                     self.dashboard.record_scope_filters["assets"] = True
                     self.dashboard.search_query = "hide-everything"
                     listener = next(value for value in button._event_listeners.values() if value.type == "click")
-                    button._handle_event({"listener_id": listener.id, "args": []})
+                    with patch("app_gui.ui.run_javascript") as scroll:
+                        button._handle_event({"listener_id": listener.id, "args": []})
+                    row = self.dashboard._row_elements["assets"][target.id]
+                    scroll.assert_called_once()
+                    script = scroll.call_args.args[0]
+                    self.assertIn(f"getHtmlElement({row.id})", script)
+                    self.assertIn("requestAnimationFrame", script)
+                    self.assertIn("scrollIntoView", script)
+                    self.assertIn("block: 'start'", script)
                     self.assertEqual(self.dashboard.active_view, "assets")
                     self.assertEqual(self.dashboard.selected_asset_id, target.id)
                     self.assertEqual(self.dashboard.asset_page_index, 1)
