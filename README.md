@@ -29,7 +29,7 @@ Mullvad/dnsx: [host-side DNS helper](scripts/dnsx-mullvad-dns.ps1), including us
 - **Projects:** optional for single tools; required for Discovery/Enumeration. Unattached runs expire on application exit; create a project to attach completed runs.
 - **Scope:** exact targets, wildcards, regex and saved target sets. Advisory unless enforcement is enabled.
 - **Discovery:** Subfinder -> dnsx -> httpx. **Enumeration:** HTTP/TLS, archive/deep or recursive directory discovery. Fixed stage order; editable profiles.
-- **Assets:** sort (Interesting first), filter, select across pages and hand off compatible selections to Nmap/FFUF. Enriched requires relations and populated visible columns.
+- **Assets:** sort (Interesting first), filter, select across pages and hand off compatible selections to Nmap, FFUF, Nuclei or gau. Enriched requires relations and populated visible columns.
 - **Evidence:** scope roots, observations, related assets and IP/port provenance. Links open Assets and scroll to the selected row.
 - **Findings:** severity and lifecycle: candidate, validated, false positive, accepted risk.
 - **Settings:** executables/profiles, proxy, wordlists, concurrency, retention and themes. Rails collapse; the right rail resizes by dragging.

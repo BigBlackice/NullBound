@@ -1256,7 +1256,7 @@ class DashboardUI:
 
     def render_asset_actions(self, asset_id: str | None = None) -> None:
         items = {}
-        for adapter, label in (("nmap", "Nmap"), ("ffuf", "FFUF")):
+        for adapter, label in (("nmap", "Nmap"), ("ffuf", "FFUF"), ("nuclei", "Nuclei"), ("gau", "gau")):
             items[adapter] = ui.menu_item(f"SEND TO {label}", partial(self.send_assets_to_module, adapter, asset_id))
             items[adapter].disable()
         # Check only the menu being opened, rather than loading selected assets for every row.
@@ -1265,7 +1265,7 @@ class DashboardUI:
         ui.menu_item("REMOVE INTERESTING", partial(self.set_assets_interesting, False, asset_id))
 
     def send_assets_to_module(self, adapter: str, asset_id: str | None = None) -> None:
-        if adapter not in {"nmap", "ffuf"}:
+        if adapter not in {"nmap", "ffuf", "nuclei", "gau"}:
             return
         module = next((item for item in self.module_catalog.modules if item.adapter == adapter), None)
         if module is None:

@@ -87,6 +87,24 @@ class HandoffTargetTests(unittest.TestCase):
             with self.subTest(kind=kind, value=value, adapter=adapter), self.assertRaises((ScopeValidationError, ValueError)):
                 asset_module_target({"target_kind": kind, "normalized": value}, adapter)
 
+    def test_nuclei_and_gau_accept_only_supported_asset_kinds(self):
+        cases = (("domain", "example.com"), ("host", "api.example.com"),
+                 ("ipv4", "192.0.2.1"), ("ipv6", "2001:db8::1"),
+                 ("url", "https://example.com/"), ("cidr", "192.0.2.0/24"),
+                 ("email", "user@example.com"))
+        for adapter, allowed in (("nuclei", {"domain", "host", "ipv4", "ipv6"}),
+                                 ("gau", {"domain", "host"})):
+            for kind, value in cases:
+                with self.subTest(adapter=adapter, kind=kind):
+                    record = {"target_kind": kind, "normalized": value}
+                    if kind in allowed:
+                        self.assertEqual(asset_module_target(record, adapter).normalized, value)
+                    else:
+                        with self.assertRaises(ScopeValidationError):
+                            asset_module_target(record, adapter)
+            with self.assertRaises(ScopeValidationError):
+                asset_module_target({"target_kind": "domain", "normalized": "*.example.com"}, adapter)
+
     def test_ffuf_requests_deduplicate_urls_and_preserve_reviewed_settings(self):
         module = next(item for item in load_default_catalog().modules if item.adapter == "ffuf")
         request = RunRequest(
@@ -365,7 +383,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(menus), 4)
             for menu in menus:
                 items = {next(iter(item))._text: item for item in menu.descendants() if isinstance(item, ui.menu_item)}
-                for label in ("SEND TO Nmap", "SEND TO FFUF", "MARK INTERESTING", "REMOVE INTERESTING"):
+                for label in ("SEND TO Nmap", "SEND TO FFUF", "SEND TO Nuclei", "SEND TO gau", "MARK INTERESTING", "REMOVE INTERESTING"):
                     self.assertIn(label, items)
                     self.assertTrue(items[label]._event_listeners)
             self.dashboard.selected_asset_ids = {first.id, second.id}
@@ -379,6 +397,34 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.asset_filters["interesting"] = True
             self.dashboard.set_assets_interesting(False)
             self.assertEqual([item["id"] for item in self.dashboard.filtered_asset_records()], [third.id])
+
+    async def test_nuclei_and_gau_menus_follow_selection_and_open_configuration(self):
+        domain = self.asset("example.com", AssetKind.DOMAIN)
+        host = self.asset("api.example.com", AssetKind.DOMAIN)
+        ip = self.asset("192.0.2.1", AssetKind.IPV4)
+        url = self.asset("https://example.com/")
+        with self.client, patch.object(self.dashboard.execution_manager, "start", new_callable=AsyncMock) as start:
+            self.render_assets()
+            action_menu = next(item for item in self.dashboard.workspace.descendants() if "asset-action-menu" in item.classes)
+            context_menu = next(item for item in self.dashboard._row_elements["assets"][domain.id].descendants()
+                                if "asset-context-menu" in item.classes)
+            for selected, enabled in (({domain.id, host.id}, (True, True)),
+                                      ({domain.id, ip.id}, (True, False)),
+                                      ({domain.id, url.id}, (False, False))):
+                self.dashboard.selected_asset_ids = selected
+                for menu in (action_menu, context_menu):
+                    items = {next(iter(item))._text: item for item in menu.descendants() if isinstance(item, ui.menu_item)}
+                    listener = next(item for item in menu._event_listeners.values() if item.type == "beforeShow")
+                    listener.handler()
+                    self.assertEqual(tuple(items[label].enabled for label in ("SEND TO Nuclei", "SEND TO gau")), enabled)
+            for adapter, selected, expected in (("nuclei", {domain.id, ip.id}, {"example.com", "192.0.2.1"}),
+                                                ("gau", {domain.id, host.id}, {"example.com", "api.example.com"})):
+                self.dashboard.selected_asset_ids = selected
+                self.dashboard.send_assets_to_module(adapter)
+                self.assertEqual(self.dashboard.selected_module.adapter, adapter)
+                self.assertEqual(set(self.dashboard.direct_targets[self.dashboard.selected_module_id].splitlines()), expected)
+                self.assertEqual(self.dashboard.active_view, "launchpad")
+            start.assert_not_awaited()
 
     async def test_mixed_selection_disables_incompatible_actions_in_both_menus(self):
         url = self.asset("https://example.com/")

@@ -19,6 +19,12 @@ def asset_module_target(record: Mapping[str, str], adapter: str) -> Target:
     elif adapter == "ffuf":
         if target.kind is not TargetKind.URL:
             raise ScopeValidationError("FFUF requires an HTTP/S URL asset")
+    elif adapter == "nuclei":
+        if kind not in {"domain", "host", "ipv4", "ipv6"}:
+            raise ScopeValidationError("Nuclei requires a domain, host, or IP asset")
+    elif adapter == "gau":
+        if kind not in {"domain", "host"}:
+            raise ScopeValidationError("gau requires a domain or host asset")
     else:
         raise ValueError("unsupported asset handoff module")
     host = urlsplit(target.normalized).hostname or "" if target.kind is TargetKind.URL else target.normalized
