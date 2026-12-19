@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from nullbound_evidence import (
+from evidence import (
     AssetKind, AssetReference, EvidencePipeline, EvidenceStore, FindingSeverity, ParsedFinding, ParsedRecord,
 )
-from nullbound_evidence.database import MIGRATIONS, DATABASE_SCHEMA_VERSION
-from nullbound_scope import ScopeDocument, ScopeRule, ScopeStatus, Target
+from evidence.database import MIGRATIONS, DATABASE_SCHEMA_VERSION
+from scope import ScopeDocument, ScopeRule, ScopeStatus, Target
 
 
 class ProjectViewTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class ProjectViewTests(unittest.TestCase):
         self.assertIsNone(self.store.asset_view_position('missing'))
 
     def test_all_sql_sort_columns_match_existing_display_sort_and_search(self):
-        from app_gui import DashboardUI
+        from app.app_gui import DashboardUI
         from types import SimpleNamespace
         self.ingest()
         self.pipeline.ingest((

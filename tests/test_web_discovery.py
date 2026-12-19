@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from nullbound_execution import (
+from execution import (
     ArtifactRecord,
     ExecutionError,
     RunManifest,
@@ -15,9 +15,9 @@ from nullbound_execution import (
     RunState,
     ToolHealth,
 )
-from nullbound_modules import WebDiscoveryModule
-from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
-from recon_modules import load_default_catalog
+from modules.workflows import WebDiscoveryModule
+from scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
+from modules import load_default_catalog
 
 
 class FakeExecutionManager:

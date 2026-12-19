@@ -13,10 +13,10 @@ import shlex
 import sqlite3
 
 from nicegui import events, ui
-from app_config import AppConfig
+from app.app_config import AppConfig
 from settings.app_settings import OperatorSettingsStore, THEME_NAMES
-from nullbound_evidence import EvidenceStore, FindingState, asset_kind_label
-from nullbound_modules import (
+from evidence import EvidenceStore, FindingState, asset_kind_label
+from modules.workflows import (
     WEB_DISCOVERY_PROFILES,
     WEB_DISCOVERY_ID,
     WEB_ENUMERATION_ID,
@@ -25,16 +25,16 @@ from nullbound_modules import (
     builtin_stage_profiles,
     register_stage_profiles,
 )
-from nullbound_modules.asset_handoff import asset_module_targets, ffuf_batch_requests
-from nullbound_execution import (
+from modules.asset_handoff import asset_module_targets, ffuf_batch_requests
+from execution import (
     SECLISTS_PASSWORD_ROOT, SECLISTS_WEB_CONTENT_ROOT, ExecutionError,
     ExecutionManager, ProxyConfig, RunEvent, RunManifest, RunRequest, ToolHealth,
     discover_ffuf_wordlists, discover_password_wordlists,
 )
-from nullbound_execution.arguments import parse_additional_arguments
-from nullbound_projects import Project, ProjectStore, ProjectValidationError, ProjectWorkspace
-from nullbound_projects.picker import LocalDirectoryPicker
-from nullbound_scope import (
+from execution.arguments import parse_additional_arguments
+from projects import Project, ProjectStore, ProjectValidationError, ProjectWorkspace
+from projects.picker import LocalDirectoryPicker
+from scope import (
     ExecutionContext,
     OwnershipConfidence,
     ScopeRule,
@@ -46,7 +46,7 @@ from nullbound_scope import (
     TargetSelection,
     evaluate_targets,
 )
-from recon_modules import (
+from modules import (
     ModuleCatalog, ModuleDefinition, ScanProfile, load_default_catalog,
 )
 
@@ -1018,7 +1018,7 @@ class DashboardUI:
             asyncio.create_task(self.refresh_module_health())
 
     # === START: PROJECT DIALOGS ===
-    # Thin NiceGUI forms; all filesystem work remains in nullbound_projects.
+    # Thin NiceGUI forms; all filesystem work remains in projects.
     def render_project_dialogs(self) -> None:
         with ui.dialog().classes("project-dialog") as self.create_project_dialog:
             with ui.card().classes("project-modal"):
@@ -2110,7 +2110,7 @@ class DashboardUI:
             '}'
         )
 
-    # Project-tab actions delegate persistence and validation to nullbound_projects.
+    # Project-tab actions delegate persistence and validation to projects.
     def select_project(self, project_id: str) -> None:
         self.project_workspace.select(project_id)
         self.refresh_project_surfaces()
@@ -4775,7 +4775,7 @@ class DashboardUI:
         self.render_settings_content()
 
     def render_workflow_settings(self) -> None:
-        from nullbound_modules import WEB_ENUMERATION_CHAINS
+        from modules.workflows import WEB_ENUMERATION_CHAINS
         ui.label("Web Discovery" if self.settings_module_id == WEB_DISCOVERY_ID else "Web Enumeration").classes("settings-section-title")
         ui.label("Built-in stage order is fixed. Edit the tool profiles used by each stage below.").classes("settings-note")
         if self.settings_module_id == WEB_DISCOVERY_ID:

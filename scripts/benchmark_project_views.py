@@ -10,9 +10,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app_gui import DashboardUI
-from nullbound_evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord
-from nullbound_scope import ScopeDocument, ScopeRule, ScopeStatus, Target
+from app.app_gui import DashboardUI
+from evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord
+from scope import ScopeDocument, ScopeRule, ScopeStatus, Target
 
 
 def main():

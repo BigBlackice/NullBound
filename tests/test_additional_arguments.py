@@ -9,12 +9,12 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from nullbound_execution import AdapterRegistry, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunState, RunStore
-from nullbound_execution.arguments import parse_additional_arguments, prepare_request
-from nullbound_scope import ExecutionContext, Target, TargetSelection
-from nullbound_evidence import EvidenceStore, ProjectRunIngestor
-from nullbound_projects import ProjectStore
-from recon_modules import ModuleDefinition, load_default_catalog
+from execution import AdapterRegistry, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunState, RunStore
+from execution.arguments import parse_additional_arguments, prepare_request
+from scope import ExecutionContext, Target, TargetSelection
+from evidence import EvidenceStore, ProjectRunIngestor
+from projects import ProjectStore
+from modules import ModuleDefinition, load_default_catalog
 from tests.test_execution import PythonTestAdapter, request_for
 
 
@@ -178,7 +178,7 @@ class InspectorResizeTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("Node is unavailable for the client-side resize regression")
-        script = Path(__file__).parents[1] / "app_gui.js"
+        script = Path(__file__).parents[1] / "app/app_gui.js"
         harness = r'''
 const assert = require('node:assert/strict');
 const listeners = {}, properties = {}, attributes = {};

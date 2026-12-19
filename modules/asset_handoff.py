@@ -4,8 +4,8 @@ from dataclasses import replace
 from typing import Mapping
 from urllib.parse import urlsplit
 
-from nullbound_execution import RunRequest
-from nullbound_scope import ScopeValidationError, Target, TargetKind
+from execution import RunRequest
+from scope import ScopeValidationError, Target, TargetKind
 
 
 def asset_module_target(record: Mapping[str, str], adapter: str) -> Target:

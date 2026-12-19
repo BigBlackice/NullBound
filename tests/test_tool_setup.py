@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-import app_tool_setup as setup
-from nullbound_execution import AdapterRegistry, ExecutionError, HttpxAdapter, NucleiAdapter
-from recon_modules import load_default_catalog
-from nullbound_execution import RunRequest
-from nullbound_scope import ExecutionContext, TargetSelection
+import app.app_tool_setup as setup
+from execution import AdapterRegistry, ExecutionError, HttpxAdapter, NucleiAdapter
+from modules import load_default_catalog
+from execution import RunRequest
+from scope import ExecutionContext, TargetSelection
 
 
 class StartupToolTests(unittest.TestCase):
@@ -148,7 +148,7 @@ class ExecutableDetectionTests(unittest.TestCase):
         return RunRequest(module, module.default_profile, ExecutionContext(TargetSelection.direct(())))
 
     def test_kali_httpx_toolkit_is_recognized(self):
-        with patch("nullbound_execution.adapters._which_outside_local_tools", return_value="/usr/bin/httpx-toolkit"):
+        with patch("execution.adapters._which_outside_local_tools", return_value="/usr/bin/httpx-toolkit"):
             self.assertEqual(HttpxAdapter().resolve_executable(self.httpx_request()), "/usr/bin/httpx-toolkit")
 
     def test_valid_system_httpx_wins_but_python_httpx_does_not_shadow_local_binary(self):
@@ -158,7 +158,7 @@ class ExecutableDetectionTests(unittest.TestCase):
             local.touch()
             system = Path(root) / "system-httpx"
             system.touch()
-            with patch("nullbound_execution.adapters.LOCAL_TOOLS_ROOT", Path(root)), patch("nullbound_execution.adapters._which_outside_local_tools", side_effect=lambda name: str(system) if name == "httpx" else None):
+            with patch("execution.adapters.LOCAL_TOOLS_ROOT", Path(root)), patch("execution.adapters._which_outside_local_tools", side_effect=lambda name: str(system) if name == "httpx" else None):
                 for valid, expected in ((True, str(system)), (False, str(local))):
                     with patch.object(HttpxAdapter, "_is_httpx", return_value=valid):
                         self.assertEqual(HttpxAdapter().resolve_executable(self.httpx_request()), expected)

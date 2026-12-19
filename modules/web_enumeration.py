@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from nullbound_evidence import AssetKind, AssetRecord, EvidenceStore
-from nullbound_execution import (
+from evidence import AssetKind, AssetRecord, EvidenceStore
+from execution import (
     CommandSpec,
     ExecutionError,
     ExecutionManager,
@@ -17,7 +17,7 @@ from nullbound_execution import (
     RunRequest,
     RunState,
 )
-from nullbound_scope import (
+from scope import (
     ExecutionContext,
     ScopeRule,
     ScopeValidationError,
@@ -26,7 +26,7 @@ from nullbound_scope import (
     TargetSelection,
     evaluate_targets,
 )
-from recon_modules import ModuleCatalog, ScanProfile
+from modules import ModuleCatalog, ScanProfile
 
 
 WEB_ENUMERATION_ID = "web-enumeration"

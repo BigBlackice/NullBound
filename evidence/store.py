@@ -11,7 +11,7 @@ import sqlite3
 from typing import Iterator
 from uuid import uuid4
 
-from nullbound_scope import ScopeDocument, Target, TargetKind, evaluate_target
+from scope import ScopeDocument, Target, TargetKind, evaluate_target
 
 from .database import ProjectDatabase
 from .models import (

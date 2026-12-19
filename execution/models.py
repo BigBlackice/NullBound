@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlunsplit
 
-from nullbound_scope import ExecutionContext
-from recon_modules import ModuleDefinition, ScanProfile
+from scope import ExecutionContext
+from modules import ModuleDefinition, ScanProfile
 
 
 RUN_KIND = "nullbound-run"

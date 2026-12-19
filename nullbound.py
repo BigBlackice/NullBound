@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from app_config import AppConfig
+from app.app_config import AppConfig
 
 
 def launch() -> None:
@@ -41,12 +41,12 @@ def run(argv: list[str] | None = None) -> None:
 
     from nicegui import app, ui
 
-    from app_gui import build_ui
-    from app_tool_setup import check_startup_tools
-    from nullbound_evidence import ProjectRunIngestor
-    from nullbound_execution import ExecutionManager
-    from nullbound_projects import ProjectStore, ProjectWorkspace
-    from recon_modules import FAVICON_SVG
+    from app.app_gui import build_ui
+    from app.app_tool_setup import check_startup_tools
+    from evidence import ProjectRunIngestor
+    from execution import ExecutionManager
+    from projects import ProjectStore, ProjectWorkspace
+    from app.assets import FAVICON_SVG
     from settings.app_settings import OperatorSettingsStore
 
     if config.remote_access_warning:
@@ -112,4 +112,4 @@ if __name__ == "__main__":
     try:
         launch()
     except KeyboardInterrupt:
-        pass
+        print("Keyboard Interupt: Exiting...", flush=True)

@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 from tldextract import TLDExtract
 
-from nullbound_evidence import AssetKind, EvidencePipeline, EvidenceStore, ParsedRecord, asset_kind_label
-from nullbound_evidence import naming
-from nullbound_evidence.store import stable_id
-from nullbound_scope import ScopeStatus, ScopeStore, Target
+from evidence import AssetKind, EvidencePipeline, EvidenceStore, ParsedRecord, asset_kind_label
+from evidence import naming
+from evidence.store import stable_id
+from scope import ScopeStatus, ScopeStore, Target
 
 
 class AssetNamingTests(unittest.TestCase):

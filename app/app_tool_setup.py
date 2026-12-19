@@ -10,12 +10,12 @@ import shutil
 import subprocess
 import sys
 
-from nullbound_execution import AdapterRegistry, ExecutionError, RunRequest
-from nullbound_scope import ExecutionContext, TargetSelection
-from recon_modules import load_default_catalog
+from execution import AdapterRegistry, ExecutionError, RunRequest
+from scope import ExecutionContext, TargetSelection
+from modules import load_default_catalog
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 INSTALLABLE_TOOLS = frozenset({
     "subfinder", "dnsx", "nmap", "httpx", "gau", "tlsx", "ffuf", "nuclei", "sqlmap",
 })

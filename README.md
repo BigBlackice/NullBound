@@ -44,14 +44,14 @@ Stack: NiceGUI, SQLite/WAL, asyncio, requests/SOCKS, BeautifulSoup, tldextract.
 
 | Location | Responsibility |
 |---|---|
-| `nullbound.py`, `app_config.py` | Startup, CLI options |
-| `app_gui.py`, `styles.css` | GUI, layout, themes |
-| `settings/`, `recon_modules/definitions.json` | Settings, tools, profiles |
-| `nullbound_projects/`, `nullbound_scope/` | Projects, tabs, targets, scope |
-| `nullbound_execution/` | Adapters, queues, processes, proxies, logs/manifests |
-| `nullbound_modules/` | Discovery/enumeration chains, asset handoffs |
-| `nullbound_evidence/` | Parsing, normalization, correlation, findings, migrations, caches |
-| `app_tool_setup.py`, `scripts/` | Setup, DNS helper, benchmark |
+| `nullbound.py`, `app/app_config.py` | Startup, CLI options |
+| `app/app_gui.py`, `app/styles.css` | GUI, layout, themes |
+| `settings/`, `modules/definitions.json` | Settings, tools, profiles |
+| `projects/`, `scope/` | Projects, tabs, targets, scope |
+| `execution/` | Adapters, queues, processes, proxies, logs/manifests |
+| `modules/` | Discovery/enumeration chains, asset handoffs |
+| `evidence/` | Parsing, normalization, correlation, findings, migrations, caches |
+| `app/app_tool_setup.py`, `scripts/` | Setup, DNS helper, benchmark |
 | `tests/` | unittest regressions |
 
 Ctrl+C stops queued/active runs and finishes artifact processing before exit.

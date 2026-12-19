@@ -13,14 +13,14 @@ from nicegui import ui
 from nicegui.client import Client
 from nicegui.page import page
 
-from app_gui import ASSET_PAGE_SIZE, DashboardUI
-from nullbound_evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord, ProjectRunIngestor, normalize_record
-from nullbound_evidence.database import MIGRATIONS, ProjectDatabase
-from nullbound_execution import ArtifactRecord, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
-from nullbound_modules.asset_handoff import asset_module_target, asset_module_targets, ffuf_batch_requests
-from nullbound_projects import ProjectStore, ProjectWorkspace
-from nullbound_scope import ExecutionContext, ScopeDocument, ScopeStatus, ScopeStore, ScopeValidationError, Target, TargetSelection
-from recon_modules import load_default_catalog
+from app.app_gui import ASSET_PAGE_SIZE, DashboardUI
+from evidence import AssetKind, AssetReference, EvidencePipeline, EvidenceStore, ParsedRecord, ProjectRunIngestor, normalize_record
+from evidence.database import MIGRATIONS, ProjectDatabase
+from execution import ArtifactRecord, ExecutionError, ExecutionManager, ProxyConfig, RunRequest, RunStore
+from modules.asset_handoff import asset_module_target, asset_module_targets, ffuf_batch_requests
+from projects import ProjectStore, ProjectWorkspace
+from scope import ExecutionContext, ScopeDocument, ScopeStatus, ScopeStore, ScopeValidationError, Target, TargetSelection
+from modules import load_default_catalog
 from settings.app_settings import OperatorSettingsStore
 
 
@@ -358,7 +358,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
         first = self.asset("https://one.example.com/")
         second = self.asset("https://two.example.com/")
         third = self.asset("https://three.example.com/")
-        with self.client, patch("app_gui.ui.notify", wraps=ui.notify):
+        with self.client, patch("app.app_gui.ui.notify", wraps=ui.notify):
             self.render_assets()
             menus = [item for item in self.dashboard.workspace.descendants()
                      if "asset-action-menu" in item.classes or "asset-context-menu" in item.classes]
@@ -521,7 +521,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
         with (
             self.client,
             patch.object(self.dashboard, "_show_artifact_preview", side_effect=AssertionError("unexpected artifact preview")),
-            patch("app_gui.ui.run_javascript") as scroll,
+            patch("app.app_gui.ui.run_javascript") as scroll,
         ):
             for class_name in ("evidence-identifier", "evidence-artifact"):
                 with self.subTest(link=class_name):
@@ -544,7 +544,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             self.dashboard.select_evidence_asset(target.id)
             self.assertEqual(self.dashboard.active_view, "evidence")
             scroll.reset_mock()
-            with patch("app_gui.ui.notify") as notify:
+            with patch("app.app_gui.ui.notify") as notify:
                 self.dashboard.open_asset("missing-asset")
             scroll.assert_not_called()
             notify.assert_called_once()
@@ -578,7 +578,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
                     self.dashboard.record_scope_filters["assets"] = True
                     self.dashboard.search_query = "hide-everything"
                     listener = next(value for value in button._event_listeners.values() if value.type == "click")
-                    with patch("app_gui.ui.run_javascript") as scroll:
+                    with patch("app.app_gui.ui.run_javascript") as scroll:
                         button._handle_event({"listener_id": listener.id, "args": []})
                     row = self.dashboard._row_elements["assets"][target.id]
                     scroll.assert_called_once()
@@ -700,7 +700,7 @@ class AssetActionsUITests(unittest.IsolatedAsyncioTestCase):
             start.assert_not_awaited()
             self.dashboard.project_workspace.select(self.project.id)
             start.side_effect = [SimpleNamespace(id="RUN-1"), ExecutionError("fixture failure")]
-            with patch.object(self.dashboard, "_activate_run") as activate, patch("app_gui.ui.notify") as notify:
+            with patch.object(self.dashboard, "_activate_run") as activate, patch("app.app_gui.ui.notify") as notify:
                 await self.dashboard.start_ffuf_batch(requests, self.project.path, ui.dialog(), ui.button("Start"))
                 self.assertEqual(start.await_count, 2)
                 activate.assert_called_once_with(SimpleNamespace(id="RUN-1"))

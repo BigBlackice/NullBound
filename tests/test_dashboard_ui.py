@@ -11,13 +11,13 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
-from nullbound_modules import WEB_DISCOVERY_ID, WEB_ENUMERATION_ID
-from nullbound_evidence import FindingState
+from app.app_gui import ASSET_PAGE_SIZE, ESCAPE_KEY_BEHAVIOR, RECORD_PAGE_SIZE, DashboardUI
+from modules.workflows import WEB_DISCOVERY_ID, WEB_ENUMERATION_ID
+from evidence import FindingState
 from settings.app_settings import OperatorSettingsStore
-from nullbound_execution import ExecutionError, ExecutionManager, RunStore
-from nullbound_projects import ProjectStore, ProjectWorkspace
-from nullbound_scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
+from execution import ExecutionError, ExecutionManager, RunStore
+from projects import ProjectStore, ProjectWorkspace
+from scope import ScopeRule, ScopeStatus, ScopeValidationError, Target, TargetKind
 
 
 class RuntimeSettingsTests(IsolatedAsyncioTestCase):
@@ -53,7 +53,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             with (
                 patch.object(dashboard.execution_manager, "start", new_callable=AsyncMock) as start,
                 patch.object(dashboard, "_activate_run"),
-                patch("app_gui.ui.notify"),
+                patch("app.app_gui.ui.notify"),
             ):
                 start.return_value = SimpleNamespace(id="RUN-FIXTURE")
                 await dashboard.launch_selected_module()
@@ -87,7 +87,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                         isinstance(element, ui.checkbox) and "authorization" in element.text.casefold()
                         for element in dashboard.inspector.descendants()
                     ))
-                    with patch("app_gui.ui.notify") as notify, patch.object(
+                    with patch("app.app_gui.ui.notify") as notify, patch.object(
                         dashboard.execution_manager, "start", new_callable=AsyncMock,
                     ) as start:
                         await dashboard.launch_selected_module()
@@ -139,7 +139,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
                         module.get_chain.return_value = SimpleNamespace(stages=())
                         module.run = fake_run
                         setattr(dashboard, f"web_{workflow}_module", module)
-                        with source, patch("app_gui.ui.notify", wraps=ui.notify) as notify:
+                        with source, patch("app.app_gui.ui.notify", wraps=ui.notify) as notify:
                             await getattr(dashboard, f"launch_web_{workflow}")()
                         self.assertTrue(source.is_deleted)
                         self.assertFalse(getattr(dashboard, f"web_{workflow}_running"))
@@ -157,7 +157,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             dashboard.settings_store = OperatorSettingsStore(Path(root) / "settings.json")
             dashboard.execution_manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
             dashboard.refresh_navigation_badges = Mock()
-            with patch("app_gui.ui.run_javascript") as javascript:
+            with patch("app.app_gui.ui.run_javascript") as javascript:
                 for name, value in (
                     ("max_concurrent_runs", "5"), ("preserve_incomplete_artifacts", False),
                     ("restore_project_tabs", False),
@@ -178,7 +178,7 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             dashboard.settings_store = OperatorSettingsStore(Path(root) / "settings.json")
             dashboard.execution_manager = ExecutionManager(store=RunStore(Path(root) / "runs"))
             sender = Mock()
-            with patch("app_gui.ui.notify"):
+            with patch("app.app_gui.ui.notify"):
                 await dashboard.change_runtime_setting("max_concurrent_runs", SimpleNamespace(value="0", sender=sender))
                 sender.set_value.assert_called_with("3")
                 with patch.object(dashboard.settings_store, "update", side_effect=OSError("read-only")):
@@ -276,16 +276,16 @@ class RuntimeSettingsTests(IsolatedAsyncioTestCase):
             })
             self.assertEqual(themes[0].value, "modern")
             self.assertTrue(themes[0]._change_handlers)
-            with patch("app_gui.ui.run_javascript") as javascript:
+            with patch("app.app_gui.ui.run_javascript") as javascript:
                 themes[0].set_value("silverhand")
             self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, "silverhand")
             javascript.assert_called_once_with('document.documentElement.dataset.theme = "silverhand";')
             for theme in ("classic", "retro", "stinky_bright", "modern"):
-                with patch("app_gui.ui.run_javascript"):
+                with patch("app.app_gui.ui.run_javascript"):
                     themes[0].set_value(theme)
                 self.assertEqual(OperatorSettingsStore(settings.path).settings.theme, theme)
                 self.assertEqual(dashboard.dark_mode.value, theme != "stinky_bright")
-            with patch.object(settings, "update", side_effect=OSError("read-only")), patch("app_gui.ui.notify") as notify:
+            with patch.object(settings, "update", side_effect=OSError("read-only")), patch("app.app_gui.ui.notify") as notify:
                 themes[0].set_value("silverhand")
             self.assertEqual(themes[0].value, "modern")
             notify.assert_called_once()
@@ -311,7 +311,7 @@ class LiveRunConsoleTests(TestCase):
         dashboard.run_output = SimpleNamespace(id=10)
         dashboard.run_output_content = SimpleNamespace(id=11)
 
-        with patch("app_gui.ui.run_javascript") as run_javascript:
+        with patch("app.app_gui.ui.run_javascript") as run_javascript:
             dashboard.push_run_output("first")
             dashboard.push_run_output("second")
             run_javascript.assert_not_called()
@@ -324,8 +324,8 @@ class LiveRunConsoleTests(TestCase):
 
     def test_finding_password_copy_uses_the_unmasked_value(self) -> None:
         with (
-            patch("app_gui.ui.clipboard.write") as clipboard_write,
-            patch("app_gui.ui.notify"),
+            patch("app.app_gui.ui.clipboard.write") as clipboard_write,
+            patch("app.app_gui.ui.notify"),
         ):
             DashboardUI.copy_finding_password("swordfish")
 
@@ -452,7 +452,7 @@ class AssetWorkspaceLogicTests(TestCase):
             dashboard._show_artifact_preview = previews.append
 
             dashboard.open_evidence_artifact("runs/RUN-1/artifacts/result.txt")
-            with patch("app_gui.ui.notify") as notify:
+            with patch("app.app_gui.ui.notify") as notify:
                 dashboard.open_evidence_artifact("../outside.txt")
 
         self.assertEqual(previews, [artifact.resolve()])
@@ -507,7 +507,7 @@ class AssetWorkspaceLogicTests(TestCase):
         dashboard._project_record_cache = {"findings": ((), ())}
         dashboard.render_inspector = lambda: None
 
-        with patch("app_gui.ui.notify") as notify:
+        with patch("app.app_gui.ui.notify") as notify:
             dashboard.set_finding_state(
                 "F-0001", SimpleNamespace(value="false_positive")
             )
@@ -903,7 +903,7 @@ class ConsoleTailTests(TestCase):
 
 class LayoutStylesTests(TestCase):
     def test_settings_overflow_stays_inside_scrollable_content_and_navigation(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         layout = re.search(r"\.settings-layout\s*\{([^}]+)\}", stylesheet).group(1)
         self.assertIn("grid-template-rows: minmax(0, 1fr)", layout)
         self.assertIn("align-self: stretch", layout)
@@ -916,7 +916,7 @@ class LayoutStylesTests(TestCase):
 
     @staticmethod
     def theme_tokens(theme):
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         tokens = {}
         selectors = [":root"]
         if theme not in {"classic", "retro"}:
@@ -959,13 +959,13 @@ class LayoutStylesTests(TestCase):
 
     def test_retro_clones_classic_and_alone_has_scanlines(self) -> None:
         self.assertEqual(self.theme_tokens("retro"), self.theme_tokens("classic"))
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         selectors = re.findall(r"([^{}]+)\{[^{}]*repeating-linear-gradient[^{}]*\}", stylesheet)
         self.assertEqual([selector.strip() for selector in selectors], [':root[data-theme="retro"] body::after'])
         self.assertNotIn("data-crt-overlay", stylesheet)
 
     def test_larger_ui_type_keeps_code_surfaces_monospace(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         self.assertEqual(self.theme_tokens("modern")["--font-scale"], "1.15")
         self.assertIn("font-size: max(10px, calc(9px * var(--font-scale)))", stylesheet)
         body = re.search(r"\nbody\s*\{([^}]+)\}", stylesheet).group(1)
@@ -975,13 +975,13 @@ class LayoutStylesTests(TestCase):
             self.assertIn("font-family: var(--mono)", block)
 
     def test_compact_layout_leaves_room_for_larger_module_labels(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         compact = stylesheet.split("@media (max-width: 1180px) {", 1)[1].split("/* Narrow layout:", 1)[0]
         self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", compact)
         self.assertIn(".brand-mark { width: 28px; height: 28px; flex-basis: 28px; }", compact)
 
     def test_shared_inspector_is_resizable_and_bounded(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         self.assertIn("--inspector-default: 350px", stylesheet)
         self.assertIn("--inspector-default: 340px", stylesheet)
         shell = re.search(r"\.app-shell\s*\{([^}]+)\}", stylesheet).group(1)
@@ -994,7 +994,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn(".app-shell.launchpad-mode .module-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }", stylesheet)
 
     def test_soft_theme_card_cuts_keep_a_uniform_two_pixel_frame(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         inner = re.search(r"\.module-card::before\s*\{([^}]+)\}", stylesheet).group(1)
         self.assertIn("inset: var(--card-frame-width)", inner)
         self.assertEqual(inner.count("var(--card-inner-cut)"), 4)
@@ -1015,7 +1015,7 @@ class LayoutStylesTests(TestCase):
             self.assertEqual(tokens[name], value)
 
     def test_multi_step_modules_are_visually_separated_from_single_tools(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         separator = re.search(
             r"^\.module-separator\s*\{(?P<body>.*?)\n\}", stylesheet,
             re.DOTALL | re.MULTILINE,
@@ -1025,7 +1025,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn("border-top: 1px solid var(--structure)", separator.group("body"))
 
     def test_workspace_scrollbar_is_overflow_driven_and_theme_matched(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         workspace = re.search(
             r"^\.workspace\s*\{(?P<body>.*?)\n\}", stylesheet,
             re.DOTALL | re.MULTILINE,
@@ -1041,7 +1041,7 @@ class LayoutStylesTests(TestCase):
         )
 
     def test_right_inspector_scrolls_inside_a_viewport_bounded_shell(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         shell = re.search(
             r"^\.app-shell\s*\{(?P<body>.*?)\n\}", stylesheet, re.DOTALL | re.MULTILINE
         )
@@ -1059,7 +1059,7 @@ class LayoutStylesTests(TestCase):
         self.assertIn("overflow: auto", inspector.group("body"))
 
     def test_artifact_viewer_uses_full_height_scroll_surface_and_wrap_mode(self) -> None:
-        stylesheet = (Path(__file__).parents[1] / "styles.css").read_text(encoding="utf-8")
+        stylesheet = (Path(__file__).parents[1] / "app" / "styles.css").read_text(encoding="utf-8")
         modal = re.search(
             r"^\.project-modal\.artifact-modal\s*\{(?P<body>.*?)\n\}",
             stylesheet, re.DOTALL | re.MULTILINE,

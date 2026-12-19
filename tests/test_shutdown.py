@@ -18,8 +18,8 @@ from unittest.mock import patch
 repo, mode, port = sys.argv[1:]
 sys.path.insert(0, repo)
 from nicegui import app, ui, background_tasks
-from nullbound_execution import AdapterRegistry, ExecutionManager, RunStore
-from nullbound_projects import ProjectStore
+from execution import AdapterRegistry, ExecutionManager, RunStore
+from projects import ProjectStore
 from settings.app_settings import OperatorSettingsStore
 from tests.test_execution import PythonTestAdapter, request_for
 root = Path.cwd()
@@ -47,7 +47,7 @@ async def started():
     asyncio.create_task(stop_later())
 app.on_startup(started)
 sys.argv = [str(Path(repo)/'nullbound.py'), '--port', port]
-with patch('app_tool_setup.check_startup_tools'), patch('nullbound_projects.ProjectStore', return_value=ProjectStore(root/'projects')), patch('settings.app_settings.OperatorSettingsStore', return_value=OperatorSettingsStore(root/'settings.json')), patch('nullbound_execution.ExecutionManager', return_value=manager):
+with patch('app.app_tool_setup.check_startup_tools'), patch('projects.ProjectStore', return_value=ProjectStore(root/'projects')), patch('settings.app_settings.OperatorSettingsStore', return_value=OperatorSettingsStore(root/'settings.json')), patch('execution.ExecutionManager', return_value=manager):
     if mode == 'error':
         with patch.object(ui, 'run', side_effect=RuntimeError('unexpected-startup-fixture')):
             runpy.run_path(sys.argv[0], run_name='__main__')
@@ -84,6 +84,8 @@ class ServerShutdownTests(unittest.TestCase):
                 self.assertNotIn('Traceback', result.stderr)
                 self.assertNotIn('CancelledError', result.stderr)
                 self.assertNotIn('Exception ignored', result.stderr)
+                self.assertEqual(result.stdout.count('Keyboard Interupt: Exiting...'),
+                                 0 if mode == 'programmatic' else 1)
                 report = json.loads(next(line.partition('=')[2] for line in result.stdout.splitlines()
                                          if line.startswith('SHUTDOWN_REPORT=')))
                 self.assertTrue(report['tasks_done'])

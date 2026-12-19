@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
-from nullbound_evidence import AssetKind, ParserRegistry
-from nullbound_execution import (
+from evidence import AssetKind, ParserRegistry
+from execution import (
     CommandSpec,
     ExecutionError,
     ExecutionManager,
@@ -19,7 +19,7 @@ from nullbound_execution import (
     RunState,
     RunStore,
 )
-from nullbound_scope import (
+from scope import (
     ExecutionContext,
     ScopeRule,
     ScopeStatus,
@@ -29,7 +29,7 @@ from nullbound_scope import (
     TargetSelection,
     evaluate_targets,
 )
-from recon_modules import ModuleCatalog, ScanProfile
+from modules import ModuleCatalog, ScanProfile
 
 
 WEB_DISCOVERY_ID = "web-discovery"

@@ -1,6 +1,6 @@
 """Fixed, task-oriented multi-step modules."""
 
-from recon_modules import ModuleCatalog, ScanProfile
+from modules import ModuleCatalog, ScanProfile
 
 from .web_discovery import (
     HTTPX_DISCOVERY_PROFILE,

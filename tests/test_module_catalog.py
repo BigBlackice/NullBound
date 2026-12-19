@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from recon_modules import ModuleCatalog, ScanProfile, load_default_catalog
+from modules import ModuleCatalog, ScanProfile, load_default_catalog
 
 
 class ModuleCatalogTests(unittest.TestCase):

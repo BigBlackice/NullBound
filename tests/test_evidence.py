@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
-from nullbound_evidence import (
+from evidence import (
     AssetKind,
     AssetReference,
     DATABASE_SCHEMA_VERSION,
@@ -33,8 +33,8 @@ from nullbound_evidence import (
     TlsxJsonlParser,
     normalize_record,
 )
-from nullbound_execution import ArtifactRecord, ExecutionManager, RunStore
-from nullbound_scope import (
+from execution import ArtifactRecord, ExecutionManager, RunStore
+from scope import (
     OwnershipConfidence,
     ScopeDocument,
     ScopeRule,
@@ -42,7 +42,7 @@ from nullbound_scope import (
     Target,
     TargetKind,
 )
-from nullbound_projects import ProjectStore
+from projects import ProjectStore
 
 
 class EvidenceFrameworkTests(unittest.TestCase):
@@ -695,7 +695,7 @@ class EvidenceFrameworkTests(unittest.TestCase):
             AssetKind.DOMAIN, "portal.example.com", "fixture",
         ),), scope=self.scope, source="fixture")
 
-        from app_gui import DashboardUI
+        from app.app_gui import DashboardUI
         dashboard = DashboardUI(
             project_store=project_store,
             execution_manager=ExecutionManager(

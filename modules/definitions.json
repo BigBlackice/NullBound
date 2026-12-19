@@ -348,7 +348,7 @@
       "description": "Password Validation",
       "summary": "Test capped password candidates with CSRF handling",
       "bin": "brutepyweb",
-      "path": "recon_modules/brutepyweb/webbruterv1.py",
+      "path": "modules/brutepyweb/webbruterv1.py",
       "adapter": "brutepyweb",
       "config_fields": [
         {

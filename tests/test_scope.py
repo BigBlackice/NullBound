@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from nullbound_scope import (
+from scope import (
     ExecutionContext,
     OwnershipConfidence,
     SCOPE_KIND,

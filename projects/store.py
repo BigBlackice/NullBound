@@ -10,7 +10,7 @@ import shutil
 from typing import Final
 from uuid import uuid4
 
-from nullbound_evidence import DatabaseVersionError, ProjectDatabase
+from evidence import DatabaseVersionError, ProjectDatabase
 
 from .models import (
     PROJECT_ID_PATTERN,

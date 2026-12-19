@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from nullbound_projects import (
+from projects import (
     PROJECT_KIND,
     PROJECT_SCHEMA_VERSION,
     ProjectStore,

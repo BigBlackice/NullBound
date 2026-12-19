@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 from nicegui import app, ui
 
-from app_config import AppConfig, DEFAULT_HOST, DEFAULT_PORT
+from app.app_config import AppConfig, DEFAULT_HOST, DEFAULT_PORT
 from nullbound import launch, run
 
 
@@ -78,11 +78,11 @@ class AppConfigTests(unittest.TestCase):
 
     def test_native_flag_opens_a_window_on_the_requested_port(self) -> None:
         with (
-            patch("nullbound_execution.ExecutionManager") as manager,
+            patch("execution.ExecutionManager") as manager,
             patch("settings.app_settings.OperatorSettingsStore"),
-            patch("nullbound_projects.ProjectStore"),
-            patch("nullbound_projects.ProjectWorkspace"),
-            patch("app_tool_setup.check_startup_tools") as tool_check,
+            patch("projects.ProjectStore"),
+            patch("projects.ProjectWorkspace"),
+            patch("app.app_tool_setup.check_startup_tools") as tool_check,
             patch.object(app, "on_startup") as on_startup,
             patch.object(app, "on_shutdown") as on_shutdown,
             patch.dict(app.native.settings, clear=True),
@@ -126,16 +126,16 @@ class AppConfigTests(unittest.TestCase):
             for exit_code in (0, 1):
                 with (
                     self.subTest(system=system, installer_exit=exit_code),
-                    patch("nullbound_execution.ExecutionManager"),
+                    patch("execution.ExecutionManager"),
                     patch("settings.app_settings.OperatorSettingsStore"),
-                    patch("nullbound_projects.ProjectStore"),
-                    patch("nullbound_projects.ProjectWorkspace"),
-                    patch("app_tool_setup.add_local_tools_to_path"),
-                    patch("app_tool_setup.missing_tools", new_callable=AsyncMock) as missing,
-                    patch("app_tool_setup.platform.system", return_value=system),
-                    patch("app_tool_setup.sys.stdin", SimpleNamespace(isatty=lambda: True)),
-                    patch("app_tool_setup.shutil.which", return_value="installer-shell"),
-                    patch("app_tool_setup.subprocess.run") as installer,
+                    patch("projects.ProjectStore"),
+                    patch("projects.ProjectWorkspace"),
+                    patch("app.app_tool_setup.add_local_tools_to_path"),
+                    patch("app.app_tool_setup.missing_tools", new_callable=AsyncMock) as missing,
+                    patch("app.app_tool_setup.platform.system", return_value=system),
+                    patch("app.app_tool_setup.sys.stdin", SimpleNamespace(isatty=lambda: True)),
+                    patch("app.app_tool_setup.shutil.which", return_value="installer-shell"),
+                    patch("app.app_tool_setup.subprocess.run") as installer,
                     patch("builtins.input", return_value="y"),
                     patch("builtins.print") as output,
                     patch.object(app, "on_startup") as on_startup,

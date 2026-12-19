@@ -6,23 +6,23 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from nullbound_evidence import (
+from evidence import (
     AssetKind,
     AssetReference,
     EvidencePipeline,
     EvidenceStore,
     ParsedRecord,
 )
-from nullbound_execution import (
+from execution import (
     ExecutionError,
     RunManifest,
     RunRequest,
     RunState,
     ToolHealth,
 )
-from nullbound_modules import WebEnumerationModule
-from nullbound_scope import ScopeDocument, ScopeRule, ScopeStatus, ScopeValidationError, Target
-from recon_modules import load_default_catalog
+from modules.workflows import WebEnumerationModule
+from scope import ScopeDocument, ScopeRule, ScopeStatus, ScopeValidationError, Target
+from modules import load_default_catalog
 
 
 class FakeExecutionManager:

@@ -14,7 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit, urlunsplit
 
-from nullbound_scope import TargetKind
+from scope import TargetKind
 
 from .models import CommandSpec, ExecutionError, ProxyConfig, RunRequest
 

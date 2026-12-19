@@ -13,9 +13,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from nullbound_evidence import EvidenceStore, ProjectRunIngestor
-from nullbound_evidence.parsers import BrutepywebLogParser
-from nullbound_execution import (
+from evidence import EvidenceStore, ProjectRunIngestor
+from evidence.parsers import BrutepywebLogParser
+from execution import (
     AdapterRegistry,
     CommandSpec,
     CompanionProcessSpec,
@@ -33,8 +33,8 @@ from nullbound_execution import (
     discover_ffuf_wordlists,
     expand_argument_template,
 )
-from nullbound_scope import ExecutionContext, Target, TargetSelection
-from recon_modules import ModuleDefinition, ScanProfile, load_default_catalog
+from scope import ExecutionContext, Target, TargetSelection
+from modules import ModuleDefinition, ScanProfile, load_default_catalog
 
 
 class PythonTestAdapter(ToolAdapter):
@@ -375,7 +375,7 @@ class AdapterTests(unittest.TestCase):
             })
             request = RunRequest(module, module.default_profile, original.context)
 
-            with patch("nullbound_execution.adapters.os.access", return_value=False):
+            with patch("execution.adapters.os.access", return_value=False):
                 with self.assertRaisesRegex(ExecutionError, "not runnable"):
                     DeclarativeAdapter().resolve_executable(request)
 
@@ -390,7 +390,7 @@ class AdapterTests(unittest.TestCase):
         })
         request = RunRequest(module, module.default_profile, original.context)
 
-        with patch("nullbound_execution.adapters._which_outside_local_tools", return_value="/usr/bin/probe"):
+        with patch("execution.adapters._which_outside_local_tools", return_value="/usr/bin/probe"):
             self.assertEqual(DeclarativeAdapter().resolve_executable(request), "/usr/bin/probe")
 
     def test_sqlmap_uses_path_executable_without_python_script_prefix(self) -> None:
@@ -403,7 +403,7 @@ class AdapterTests(unittest.TestCase):
         )
         adapter = AdapterRegistry().get("sqlmap")
 
-        with patch("nullbound_execution.adapters._which_outside_local_tools", return_value="/usr/bin/sqlmap"):
+        with patch("execution.adapters._which_outside_local_tools", return_value="/usr/bin/sqlmap"):
             executable = adapter.resolve_executable(request)
             command = adapter.build_command(request, Path("run"), executable)
 
@@ -427,7 +427,7 @@ class AdapterTests(unittest.TestCase):
             )
             adapter = AdapterRegistry().get("sqlmap")
 
-            with patch("nullbound_execution.adapters._which_outside_local_tools", return_value=None):
+            with patch("execution.adapters._which_outside_local_tools", return_value=None):
                 executable = adapter.resolve_executable(request)
                 command = adapter.build_command(request, Path(directory) / "run", executable)
 
@@ -449,7 +449,7 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("projectdiscovery/subfinder", setup_script)
         self.assertIn("ffuf/ffuf", setup_script)
         self.assertIn("projectdiscovery/nuclei", setup_script)
-        self.assertIn("recon_modules\\brutepyweb\\webbruterv1.py", setup_script)
+        self.assertIn("modules\\brutepyweb\\webbruterv1.py", setup_script)
         self.assertNotIn("BigBlackice/brutepyweb", setup_script)
         self.assertIn("sqlmapproject/sqlmap", setup_script)
 
@@ -457,7 +457,7 @@ class AdapterTests(unittest.TestCase):
         module = load_default_catalog().get("10")
         script = Path(__file__).parents[1] / module.path
 
-        self.assertEqual(module.path, "recon_modules/brutepyweb/webbruterv1.py")
+        self.assertEqual(module.path, "modules/brutepyweb/webbruterv1.py")
         self.assertTrue(script.is_file())
 
 

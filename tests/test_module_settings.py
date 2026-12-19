@@ -10,15 +10,15 @@ from nicegui import ui
 from nicegui.client import Client
 from nicegui.page import page
 
-from app_gui import DashboardUI
-from nullbound_execution import ExecutionManager, RunRequest, RunStore
-from nullbound_modules import (
+from app.app_gui import DashboardUI
+from execution import ExecutionManager, RunRequest, RunStore
+from modules.workflows import (
     WEB_DISCOVERY_PROFILES, WEB_ENUMERATION_CHAINS, WebDiscoveryModule,
     WebEnumerationModule, builtin_stage_profiles, register_stage_profiles,
 )
-from nullbound_projects import ProjectStore
-from nullbound_scope import ExecutionContext, Target, TargetSelection
-from recon_modules import ModuleCatalog, load_default_catalog
+from projects import ProjectStore
+from scope import ExecutionContext, Target, TargetSelection
+from modules import ModuleCatalog, load_default_catalog
 from settings.app_settings import OperatorSettingsStore
 
 
@@ -50,7 +50,7 @@ class ModuleSettingsTests(IsolatedAsyncioTestCase):
             drafts[0]["arguments"] = '-u {target} -title -H "X-Test: saved profile"'
             dashboard.module_summary.set_value("Saved description")
             dashboard.selected_profiles["04"] = original.profiles[1].name
-            with patch.object(dashboard, "render_settings_content"), patch.object(dashboard, "render_workspace"), patch("app_gui.ui.notify"):
+            with patch.object(dashboard, "render_settings_content"), patch.object(dashboard, "render_workspace"), patch("app.app_gui.ui.notify"):
                 dashboard.save_settings_module()
             saved = ModuleCatalog.load(Path(root) / "modules.json").get("04")
             self.assertEqual(saved.summary, "Saved description")
@@ -72,14 +72,14 @@ class ModuleSettingsTests(IsolatedAsyncioTestCase):
             dashboard.render_module_settings()
             original = dashboard.module_catalog.get("04")
             dashboard.module_summary.set_value("Unsaved description")
-            with patch.object(dashboard.module_catalog, "save", side_effect=OSError("read-only")), patch("app_gui.ui.notify") as notify:
+            with patch.object(dashboard.module_catalog, "save", side_effect=OSError("read-only")), patch("app.app_gui.ui.notify") as notify:
                 dashboard.save_settings_module()
                 self.assertIn("read-only", notify.call_args.args[0])
             self.assertEqual(dashboard.module_catalog.get("04"), original)
             dashboard.render_module_settings()
             self.assertEqual(dashboard.module_summary.value, "Unsaved description")
             dashboard.settings_profile_drafts["04"][0]["arguments"] = '-u {target} "unclosed'
-            with patch("app_gui.ui.notify") as notify:
+            with patch("app.app_gui.ui.notify") as notify:
                 dashboard.save_settings_module()
                 self.assertIn("quotation", notify.call_args.args[0].lower())
             self.assertEqual(dashboard.module_catalog.get("04"), original)
@@ -107,7 +107,7 @@ class ModuleSettingsTests(IsolatedAsyncioTestCase):
             dashboard.render_module_settings()
             original = dashboard.module_catalog.get("01")
             dashboard.settings_profile_drafts["01"][0]["name"] = "No longer the workflow profile"
-            with patch("app_gui.ui.notify") as notify:
+            with patch("app.app_gui.ui.notify") as notify:
                 dashboard.save_settings_module()
                 self.assertIn("cannot be removed or renamed", notify.call_args.args[0])
             self.assertEqual(dashboard.module_catalog.get("01"), original)
@@ -118,7 +118,7 @@ class ModuleSettingsTests(IsolatedAsyncioTestCase):
             dashboard.settings_module_id = "01"
             module = dashboard.module_catalog.get("01")
             drafts = dashboard._profile_drafts("01", module)
-            with patch.object(dashboard, "render_settings_content"), patch("app_gui.ui.notify"):
+            with patch.object(dashboard, "render_settings_content"), patch("app.app_gui.ui.notify"):
                 dashboard.add_settings_profile()
                 self.assertEqual(drafts[-1]["arguments"], drafts[0]["arguments"])
                 self.assertEqual(drafts[-1]["output_format"], drafts[0]["output_format"])

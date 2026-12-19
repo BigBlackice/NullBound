@@ -19,7 +19,7 @@ if (-not [Environment]::Is64BitOperatingSystem) {
 }
 
 $ProjectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$DefinitionsPath = Join-Path $ProjectRoot 'recon_modules\definitions.json'
+$DefinitionsPath = Join-Path $ProjectRoot 'modules\definitions.json'
 $ToolsRoot = Join-Path $ProjectRoot '.nullbound-tools'
 $BinPath = Join-Path $ToolsRoot 'bin'
 $PackagesPath = Join-Path $ToolsRoot 'packages'
@@ -50,7 +50,7 @@ $VersionChecks = @{
 
 $PythonTools = @{
     sqlmap = @{ Repository = 'sqlmapproject/sqlmap'; Branch = 'master'; Script = 'sqlmap.py'; Arguments = @('--version'); Pattern = '(?m)^\s*[0-9]+\.[0-9]+' }
-    brutepyweb = @{ Bundled = 'recon_modules\brutepyweb\webbruterv1.py'; Arguments = @('-h'); Pattern = '(?i)password-file' }
+    brutepyweb = @{ Bundled = 'modules\brutepyweb\webbruterv1.py'; Arguments = @('-h'); Pattern = '(?i)password-file' }
 }
 
 function Write-Step {

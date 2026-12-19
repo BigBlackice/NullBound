@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from nullbound_evidence import (
+from evidence import (
     AssetKind, AssetReference, DnsxJsonlParser, EvidencePipeline, EvidenceStore,
     FfufJsonParser, GauJsonlParser, HttpxJsonlParser, NmapXmlParser, ParsedRecord, TlsxJsonlParser,
 )
