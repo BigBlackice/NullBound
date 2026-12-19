@@ -112,4 +112,4 @@ if __name__ == "__main__":
     try:
         launch()
     except KeyboardInterrupt:
-        print("Keyboard Interupt: Exiting...", flush=True)
+        print("\nKeyboard Interupt: Exiting...", flush=True)

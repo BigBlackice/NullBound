@@ -84,7 +84,7 @@ class ServerShutdownTests(unittest.TestCase):
                 self.assertNotIn('Traceback', result.stderr)
                 self.assertNotIn('CancelledError', result.stderr)
                 self.assertNotIn('Exception ignored', result.stderr)
-                self.assertEqual(result.stdout.count('Keyboard Interupt: Exiting...'),
+                self.assertEqual(result.stdout.count('\nKeyboard Interupt: Exiting...'),
                                  0 if mode == 'programmatic' else 1)
                 report = json.loads(next(line.partition('=')[2] for line in result.stdout.splitlines()
                                          if line.startswith('SHUTDOWN_REPORT=')))
